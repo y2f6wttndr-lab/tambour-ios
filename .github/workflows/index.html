@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>TAMBOUR · test MIDI</title>
+<!-- Page de test : à remplacer par l'interface TAMBOUR (garder midi-ios.js) -->
+<script src="midi-ios.js"></script>
+<style>
+  :root { --bg:#14110d; --panel:#ece3cf; --ink:#2a2219; --amber:#ffb340; --screen:#1d1a15; --red:#d9483b; --green:#5bbf6a; --blue:#4a8fd9; }
+  * { box-sizing:border-box; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); font-family:-apple-system, system-ui, sans-serif; color:var(--ink); }
+  body { padding:max(16px, env(safe-area-inset-top)) 16px 16px; overflow:hidden; }
+  .panel { background:var(--panel); border-radius:14px; padding:16px; height:100%; display:grid; grid-template-rows:auto auto 1fr; gap:12px; }
+  h1 { margin:0; font-size:20px; letter-spacing:.18em; }
+  h1 small { font-weight:400; letter-spacing:0; opacity:.6; font-size:13px; margin-left:8px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { font:600 15px -apple-system, system-ui, sans-serif; border:0; border-radius:10px; padding:14px 18px; min-width:120px; color:#fff; background:#5a4f42; box-shadow:0 3px 0 rgba(0,0,0,.35); }
+  button:active { transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,.35); }
+  .amber { background:#c9822a; } .green { background:var(--green); } .blue { background:var(--blue); } .red { background:var(--red); }
+  select { font-size:15px; padding:12px; border-radius:10px; border:1px solid #b9ad95; background:#fff; min-width:200px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; min-height:0; }
+  .screen { background:var(--screen); color:var(--amber); border-radius:10px; padding:12px; font:13px/1.45 ui-monospace, Menlo, monospace; overflow:auto; min-height:0; white-space:pre-wrap; }
+  .screen b { color:#ffd38a; }
+  .label { font:600 11px -apple-system, system-ui, sans-serif; letter-spacing:.12em; color:#8a7a62; margin-bottom:6px; }
+  .col { display:flex; flex-direction:column; min-height:0; }
+  .col .screen { flex:1; }
+  @media (orientation: portrait) { .grid { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+</style>
+</head>
+<body>
+<div class="panel">
+  <h1>TAMBOUR <small id="mode">…</small></h1>
+  <div class="row">
+    <button class="green" id="btnStart">Démarrer MIDI</button>
+    <button id="btnRefresh">Rafraîchir</button>
+    <select id="outSel"><option value="">— sortie —</option></select>
+    <button class="blue" id="btnNote">Note test</button>
+    <button class="amber" id="btnSound">Son test</button>
+  </div>
+  <div class="grid">
+    <div class="col">
+      <div class="label">APPAREILS ET MESSAGES</div>
+      <div class="screen" id="mon">Appuie sur « Démarrer MIDI », puis touche un fader ou un pad.</div>
+    </div>
+    <div class="col">
+      <div class="label">JOURNAL DU PONT</div>
+      <div class="screen" id="log"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var T = window.TambourMIDI || { log: [] };
+  var access = null, lines = [], count = 0;
+
+  function showLog() { $('log').textContent = (T.log || []).slice().reverse().join('\n'); }
+  T.onlog = showLog;
+  showLog();
+  $('mode').textContent = 'mode : ' + (T.mode || 'inconnu') + (T.pluginName ? ' · ' + T.pluginName : '');
+
+  var NAMES = { 0x80:'Note off', 0x90:'Note on', 0xA0:'Aftertouch poly', 0xB0:'CC', 0xC0:'Programme', 0xD0:'Aftertouch', 0xE0:'Pitch bend' };
+  function decode(d) {
+    var st = d[0] & 0xF0, ch = (d[0] & 15) + 1;
+    if (d[0] >= 0xF0) return 'Système ' + d[0].toString(16);
+    var n = NAMES[st] || ('0x' + st.toString(16));
+    if (st === 0xB0) return n + ' ' + d[1] + ' = ' + d[2] + '  (canal ' + ch + ')';
+    if (st === 0x90 || st === 0x80) return n + ' ' + d[1] + ' vél. ' + d[2] + '  (canal ' + ch + ')';
+    if (st === 0xE0) return n + ' ' + (((d[2] << 7) | d[1]) - 8192) + '  (canal ' + ch + ')';
+    return n + ' ' + Array.prototype.slice.call(d, 1).join(' ') + '  (canal ' + ch + ')';
+  }
+
+  function render() {
+    var ins = [], outs = [];
+    if (access) {
+      access.inputs.forEach(function (p) { ins.push('  ' + p.name + '  [' + p.connection + ']'); });
+      access.outputs.forEach(function (p) { outs.push('  ' + p.name); });
+    }
+    $('mon').innerHTML = '';
+    var txt = 'ENTRÉES\n' + (ins.join('\n') || '  (aucune)') +
+              '\nSORTIES\n' + (outs.join('\n') || '  (aucune)') +
+              '\n\nMESSAGES REÇUS : ' + count + '\n' + lines.join('\n');
+    $('mon').textContent = txt;
+  }
+
+  function fillOutputs() {
+    var sel = $('outSel'), cur = sel.value;
+    sel.innerHTML = '<option value="">— sortie —</option>';
+    if (!access) return;
+    access.outputs.forEach(function (p) {
+      var o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o);
+    });
+    sel.value = cur;
+    if (!sel.value) {
+      for (var i = 1; i < sel.options.length; i++) {
+        if (!/network|réseau|session/i.test(sel.options[i].textContent)) { sel.selectedIndex = i; break; }
+      }
+      if (!sel.value && sel.options.length > 1) sel.selectedIndex = 1;
+    }
+  }
+
+  function onMsg(e) {
+    count++;
+    lines.unshift(decode(e.data));
+    if (lines.length > 40) lines.pop();
+    render();
+  }
+
+  function attach() {
+    access.inputs.forEach(function (p) { p.onmidimessage = onMsg; });
+    fillOutputs(); render();
+  }
+
+  $('btnStart').onclick = function () {
+    if (!navigator.requestMIDIAccess) { $('mon').textContent = 'Aucun MIDI disponible ici.'; return; }
+    navigator.requestMIDIAccess({ sysex: false }).then(function (a) {
+      access = a;
+      access.onstatechange = function () { attach(); };
+      attach();
+    }).catch(function (err) { $('mon').textContent = 'Erreur : ' + (err && err.message); });
+  };
+
+  $('btnRefresh').onclick = function () {
+    if (T.refresh) T.refresh().then(function () { if (access) attach(); });
+    else if (access) attach();
+  };
+
+  $('btnNote').onclick = function () {
+    if (!access) return;
+    var out = access.outputs.get($('outSel').value);
+    if (!out) return;
+    out.send([0x90, 60, 127]);
+    out.send([0x80, 60, 0], performance.now() + 400);
+    lines.unshift('→ envoyé Note 60 à ' + out.name); render();
+  };
+
+  var ctx = null;
+  $('btnSound').onclick = function () {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!ctx) ctx = new AC({ latencyHint: 'interactive' });
+    ctx.resume();
+    var t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(880, t);
+    o.frequency.exponentialRampToValueAtTime(110, t + 0.15);
+    g.gain.setValueAtTime(0.6, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.connect(g).connect(ctx.destination);
+    o.start(t); o.stop(t + 0.25);
+    var lat = 'Audio : ' + ctx.sampleRate + ' Hz, latence de base ' +
+      (ctx.baseLatency != null ? Math.round(ctx.baseLatency * 1000) + ' ms' : '?') +
+      ', sortie ' + (ctx.outputLatency ? Math.round(ctx.outputLatency * 1000) + ' ms' : '?');
+    lines.unshift(lat); render();
+  };
+})();
+</script>
+</body>
+</html>
