@@ -507,11 +507,11 @@ const PISTES = (() => {
         const pg = PAGES.cur();
         keyView(kE, 'SEL', i, pg); keyView(kM, 'M', i, pg); keyView(kS, 'S', i, pg); keyView(kR, 'R', i, pg);
         el.classList.toggle('soloed-out', CTRL.anySolo() && !ST.solo[i]);
-        const f = fid(), kid = knid(), mo = f.startsWith('morph'), x = CTRL.get01(f), c = CTRL.get01(kid), g = MIDI.ghost(f), kt = CTRL.text(kid), s = f + x.toFixed(4) + kid + c.toFixed(4) + g + kt + (mo && TB.morph.has(i));
+        const f = fid(), kid = knid(), mo = f.startsWith('morph'), x = CTRL.get01(f), c = CTRL.get01(kid), g = MIDI.ghost(f), kt = CTRL.text(kid), s = f + x.toFixed(4) + kid + c.toFixed(4) + g + kt;
         if (s !== last) {
           last = s; cap.style.top = (3 + (1 - x) * 122).toFixed(1) + 'px';
           gh.style.display = g == null ? 'none' : 'block'; if (g != null) gh.style.top = (23 + (1 - g) * 122).toFixed(1) + 'px';
-          lv.textContent = mo ? (TB.morph.has(i) ? 'B ' + Math.round(x * 100) + ' %' : 'A SEUL') : Math.round(x * 100) + ' %';
+          lv.textContent = mo ? 'MORPH ' + CTRL.text('morph:' + i) : Math.round(x * 100) + ' %';
           rot.style.transform = 'rotate(' + (-135 + 270 * c).toFixed(1) + 'deg)'; kv.textContent = kt; kl.textContent = PAGES.stripKnobLabel(pg);
         }
         if (++fr % 4 === 0) {
@@ -571,10 +571,10 @@ const PISTES = (() => {
         pS.set(now - hitT[1] < 260 ? 'warm' : ''); pA.set(now - hitT[2] < 260 ? 'warm' : ''); pM.set(now - hitT[3] < 260 ? 'warm' : '');
         const pg = PAGES.cur(); lamps.forEach((el2, k) => { const R = PAGES.rowDef(pg, ['M', 'S', 'R', 'SEL'][k]); el2.classList.toggle('on', !!(R && R.on && R.on(i))); });
         const fid = PAGES.faderId(pg, i), kid = PAGES.stripKnob(pg, i), x = CTRL.get01(fid), g = MIDI.ghost(fid), pn = CTRL.presetName(i), kl = PAGES.stripKnobLabel(pg);
-        const s = fid + x.toFixed(3) + g + kid + CTRL.text(kid) + pn + ST.userMute[i] + ST.solo[i] + TB.morph.has(i);
+        const s = fid + x.toFixed(3) + g + kid + CTRL.text(kid) + pn + ST.userMute[i] + ST.solo[i];
         if (s !== last) {
           last = s;
-          l1.textContent = (fid.startsWith('morph') ? (TB.morph.has(i) ? 'B ' + Math.round(x * 100) + ' %' : 'A SEUL') : 'NIV ' + Math.round(x * 100) + ' %') + (g != null ? ' ◂' + Math.round(g * 100) : '') + (ST.userMute[i] ? ' MUTE' : ST.solo[i] ? ' SOLO' : '');
+          l1.textContent = (fid.startsWith('morph') ? 'MORPH ' + CTRL.text(fid) : 'NIV ' + Math.round(x * 100) + ' %') + (g != null ? ' ◂' + Math.round(g * 100) : '') + (ST.userMute[i] ? ' MUTE' : ST.solo[i] ? ' SOLO' : '');
           const sk = { FILTRE: 'FILT', 'ENVOI FX': 'ENV', NIVEAU: 'NIV', PANO: 'PANO' }[kl] || (kid.startsWith('mac:') ? MACRO.name(i, +kid.split(':')[2]).slice(0, 6) : kl.slice(0, 6));
           l2.textContent = sk + ' ' + CTRL.text(kid);
           l3.textContent = pn.length > 17 ? pn.slice(0, 16) + '…' : pn;

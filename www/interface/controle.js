@@ -61,7 +61,7 @@ const CTRL = (() => {
     if (r.kind === 'p') return PARAMS.meta(r.i, r.key);
     if (r.kind === 'fx') return PARAMS.fxMeta(r.path);
     if (r.kind === 'g') return G[r.key];
-    if (r.kind === 'm') return { type: 'lin', min: 0, max: 1, def: 0, lbl: 'MÉLANGE A / B', fmt: (x) => (!TB.morph.has(r.i) ? 'A (PAS DE B)' : x < 0.02 ? 'A' : x > 0.98 ? 'B' : 'A' + Math.round((1 - x) * 100) + ' B' + Math.round(x * 100)) };
+    if (r.kind === 'm') return { type: 'lin', min: 0, max: 1, lbl: 'MORPH A → B', fmt: (x) => (x < 0.02 ? 'A' : x > 0.98 ? 'B' : Math.round(x * 100) + ' %') };
     if (r.kind === 'pf') return { type: 'lin', min: 0, max: 1, lbl: 'FX ' + TB.pfx.names[r.k], fmt: (x) => PARAMS.pfxText(r.k, x) };
     if (r.kind === 'mc') return { type: 'lin', min: 0, max: 1, lbl: 'MACRO ' + (r.k + 1) + ' ' + MACRO.name(r.i, r.k), fmt: (x) => Math.round(x * 100) + ' %', def: 0.5 };
     return null;

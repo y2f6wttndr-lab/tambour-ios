@@ -127,55 +127,47 @@ const MODES = (() => {
   return { setLayer, act, stepToggle, stepAccent, stepEnc, stepEncReset, stepRing, encView, noteText, rowIdx, span, W, saveSlot, saveSound, loadSlot, win, res, auditionStep };
 })();
 
-/* ---------- MORPHING : chaque piste joue son son A ET son son B en même temps ; le fader (cible morph:<piste>) dose le mélange audio ----------
- * 0 = A seul · 50 % = les deux (puissance constante) · 100 % = B seul. B peut venir d'un autre moteur (copie d'une autre piste, tirage au hasard).
- * Le son B est gardé avec le kit (sauvegarde, annuler). ÉCHANGER met B à la place de A pour le retoucher (même mélange à l'oreille). */
+/* ---------- MORPHING : chaque piste garde un son A et un son B ; le fader (ou la cible morph:<piste>) passe de l'un à l'autre ---------- */
 const MORPH = (() => {
   'use strict';
+  const A = Array(8).fill(null), B = Array(8).fill(null), X = Array(8).fill(0), pend = new Set();
+  let raf = 0;
   const toast = (t) => { if (typeof UI !== 'undefined' && UI.toast) UI.toast(t); };
-  const refresh = () => { if (typeof UI !== 'undefined') UI.kitRev++; };
-  const nm = (o) => (!o ? '—' : o.type === 'drum' ? (TB.ALGOS[o.algo] ? TB.ALGOS[o.algo].n.toUpperCase() : 'BATTERIE') : ({ voix: 'VOIX', fm: 'FM', animal: 'ANIMAUX', nappe: 'NAPPES' }[o.type] || (TB.modules[o.type] && (TB.modules[o.type].court || TB.modules[o.type].n)) || o.type.toUpperCase()));
-  const src = Array(8).fill(0);   // dernière piste copiée en B (le bouton fait défiler les autres pistes)
-  const audition = (i) => setTimeout(() => CTRL.audition(i), 60);
-  return {
-    get: (i) => TB.morph.x(i),
-    set(i, x) { TB.morph.set(i, Math.max(0, Math.min(1, x))); },
-    has: (i) => [true, TB.morph.has(i)],
-    nameB: (i) => nm(TB.morph.b(i)),
-    enter() {}, exit() { TB.commit(); TB.save(); },
-    // B = copie du son actuel de la piste (on retouche ensuite A, ou on échange pour retoucher B)
-    capB(i) { TB.morph.copy(i, i); refresh(); toast('T' + (i + 1) + ' · SON B = COPIE DU SON A · FADER = DOSAGE A / B'); },
-    // B au hasard (même moteur que le B actuel, sinon celui de la piste)
-    randB(i, type) { const o = TB.morph.rand(i, type); refresh(); audition(i); toast('T' + (i + 1) + ' · NOUVEAU SON B · ' + nm(o) + ' (' + Math.round(TB.morph.x(i) * 100) + ' % B)'); },
-    // B = son d'une autre piste (un appui = piste suivante ; après la dernière, B est effacé)
-    copyNext(i) {
-      for (let s = 0; s < 8; s++) {
-        src[i] = (src[i] + 1) % 9; const j = (i + src[i]) % 8;
-        if (src[i] === 8) { TB.morph.clear(i); refresh(); toast('T' + (i + 1) + ' · SON B EFFACÉ'); return; }
-        if (j !== i && TB.morph.types().includes(TB.S.kit.v[j].type)) { TB.morph.copy(i, j); refresh(); audition(i); toast('T' + (i + 1) + ' · SON B = T' + (j + 1) + ' ' + TB.NAMES[j] + ' (' + nm(TB.S.kit.v[j]) + ')'); return; }
-      }
-    },
-    copyFrom(i, j) { if (TB.morph.copy(i, j)) { refresh(); audition(i); toast('T' + (i + 1) + ' · SON B = T' + (j + 1) + ' ' + TB.NAMES[j]); } },
-    clear(i) { TB.morph.clear(i); refresh(); toast('T' + (i + 1) + ' · SON B EFFACÉ'); },
-    swap(i) {
-      if (!TB.morph.has(i)) { toast('T' + (i + 1) + ' · PAS DE SON B'); return; }
-      if (!TB.morph.canSwap(i)) { toast('T' + (i + 1) + ' · ÉCHANGE IMPOSSIBLE : ' + nm(TB.morph.b(i)) + ' NE PEUT PAS ÊTRE LE SON PRINCIPAL DE CETTE PISTE'); return; }
-      TB.morph.swap(i); refresh(); toast('T' + (i + 1) + ' · A ⇄ B (LE SON B SE RETOUCHE MAINTENANT DANS ÉDITION)');
-    },
-    // menu (appui long sur une tranche de la page MORPHING) : moteur du son B, copie d'une piste
-    menu(anchor, i) {
-      if (typeof UI === 'undefined' || !UI.pop) return;
-      UI.pop(anchor, (box) => {
-        const { h, pbtn } = UI;
-        box.append(h('div', { class: 'pop-t' }, 'T' + (i + 1) + ' · SON B : ' + nm(TB.morph.b(i))));
-        box.append(h('div', { class: 'pop-s' }, 'SON B AU HASARD, MOTEUR :'));
-        const tn = { drum: 'BATTERIE', voix: 'VOIX', fm: 'FM', animal: 'ANIMAUX', nappe: 'NAPPES' };
-        box.append(h('div', { class: 'pop-row' }, ...TB.morph.types().map((t) => pbtn(tn[t] || (TB.modules[t] && (TB.modules[t].court || TB.modules[t].n)) || t.toUpperCase(), () => { UI.closePop(); MORPH.randB(i, t); }))));
-        box.append(h('div', { class: 'pop-s' }, 'COPIER LE SON D’UNE PISTE :'));
-        box.append(h('div', { class: 'pop-row' }, ...[...Array(8)].map((_, j) => pbtn('T' + (j + 1), () => { UI.closePop(); if (j === i) MORPH.capB(i); else MORPH.copyFrom(i, j); }))));
-        box.append(h('div', { class: 'pop-row' }, pbtn('ÉCHANGER A ⇄ B', () => { UI.closePop(); MORPH.swap(i); }), pbtn('EFFACER B', () => { UI.closePop(); MORPH.clear(i); })));
-      });
+  const LOGK = new Set(['cut', 'lfoRate', 'atk', 'dec', 'rel', 'a2', 'd2', 'r2', 'rate', 'fhz', 'a', 'd', 'r']);
+  function metaOf(i, path) { try { return PARAMS.meta(i, path); } catch (e) { return null; } }
+  function mix(i, a, b, x, path, key) {
+    if (typeof a === 'number' && typeof b === 'number') {
+      const m = metaOf(i, path);
+      if (m && (m.type === 'enum')) return x < 0.5 ? a : b;
+      if (m && m.type === 'int') return Math.round(a + (b - a) * x);
+      if ((m && m.type === 'log') || (LOGK.has(key) && a > 0 && b > 0)) return a > 0 && b > 0 ? a * Math.pow(b / a, x) : a + (b - a) * x;
+      return a + (b - a) * x;
     }
+    if (Array.isArray(a) && Array.isArray(b) && a.length === b.length && path === 'ops') return a.map((o, k) => obj(i, o, b[k], x, 'op' + (k + 1) + '.'));
+    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a)) return obj(i, a, b, x, path === 'mix' ? 'mix.' : path === 'fx' ? 'fx.' : '');
+    return x < 0.5 ? a : b;
+  }
+  function obj(i, a, b, x, pre) { const o = {}; for (const k in a) o[k] = k in b ? mix(i, a[k], b[k], x, pre ? pre + k : k, k) : a[k]; return o; }
+  function blend(i, x) {
+    const a = A[i], b = B[i]; if (!a || !b || a.type !== b.type) return null;
+    const o = JSON.parse(JSON.stringify(a));
+    if (a.type === 'drum') { for (const k of ['algo', 'mode', 'filt']) o[k] = x < 0.5 ? a[k] : b[k]; o.p = obj(i, a.p, b.p, x, ''); }
+    else { o.p = obj(i, a.p, b.p, x, ''); o.mix = obj(i, a.mix, b.mix, x, 'mix.'); o.root = x < 0.5 ? a.root : b.root; }
+    o.fx = obj(i, a.fx || TB.FXDEF, b.fx || TB.FXDEF, x, 'fx.');
+    return o;
+  }
+  function flush() { raf = 0; for (const i of pend) { const o = blend(i, X[i]); if (o) TB.morphSet(i, o); } pend.clear(); if (typeof UI !== 'undefined') UI.kitRev++; }
+  function set(i, x) { X[i] = Math.max(0, Math.min(1, x)); pend.add(i); if (!raf) raf = setTimeout(flush, 30); }
+  function ensure(i) { if (!A[i]) A[i] = TB.voice.get(i); if (!B[i]) B[i] = TB.random.clone(i, ST.styles[i], ST.chars[i]); }
+  return {
+    A, B, X, set, get: (i) => X[i],
+    enter() { for (let i = 0; i < 8; i++) { const cur = TB.voice.get(i); if (!A[i] || A[i].type !== cur.type) { A[i] = cur; B[i] = null; } ensure(i); X[i] = 0; } },
+    exit() { flush(); TB.commit(); TB.save(); },
+    capA(i) { A[i] = TB.voice.get(i); X[i] = 0; toast('T' + (i + 1) + ' · SON A PRIS'); },
+    capB(i) { B[i] = TB.voice.get(i); X[i] = 1; toast('T' + (i + 1) + ' · SON B PRIS'); },
+    randB(i) { if (!A[i]) A[i] = TB.voice.get(i); B[i] = TB.random.clone(i, ST.styles[i], ST.chars[i]); set(i, 1); setTimeout(() => CTRL.audition(i), 60); toast('T' + (i + 1) + ' · NOUVEAU SON B (FADER = A → B)'); },
+    swap(i) { const t = A[i]; A[i] = B[i]; B[i] = t; set(i, X[i]); toast('T' + (i + 1) + ' · A ⇄ B'); },
+    has: (i) => [!!A[i], !!B[i]]
   };
 })();
 
