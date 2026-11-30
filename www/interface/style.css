@@ -625,3 +625,32 @@ canvas.env { height: 220px; }
 .tipb.vis { display: flex; }
 .tipb b { font: 400 13px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(255,170,60,.6); }
 .tipb span { font: 500 12px/1.35 var(--lbl); color: #F2C27A; }
+
+/* ---- EFFETS : envois par piste, page MOTEUR ---- */
+.fx-sends { height: 34px; flex: none; display: flex; align-items: center; gap: 6px; }
+.fx-sends-l { font: 700 10px var(--lbl); letter-spacing: .1em; color: #3a3129; margin-right: 4px; white-space: nowrap; }
+.fx-send, .fx-send-all { height: 30px; flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; background: rgba(20,14,8,.85); touch-action: none; }
+.fx-send-all { flex: 0 0 62px; }
+.fx-send.solid { background: var(--amb); }
+.fx-eng { display: none; flex: 1; min-height: 0; grid-template-columns: 210px 1fr; grid-template-rows: auto 1fr auto; gap: 10px 14px; padding: 12px; border-radius: 10px; background: linear-gradient(180deg, #1d1914, #15110d); box-shadow: inset 0 0 0 1px rgba(255,177,61,.18), inset 0 6px 18px rgba(0,0,0,.55); }
+.scr.fx.moteur .fx-bars { display: none; }
+.scr.fx.moteur .fx-eng { display: grid; }
+.fx-etabs { grid-row: 1 / span 3; display: flex; flex-direction: column; gap: 8px; }
+.fx-etab { height: 54px; font-size: 13px; background: transparent; touch-action: none; }
+.fx-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.fx-pre { height: 32px; padding: 0 12px; font-size: 12px; touch-action: none; }
+.fx-knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: 1fr 1fr; gap: 6px 10px; min-height: 0; }
+.fxk { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 6px; touch-action: none; cursor: ns-resize; min-width: 0; }
+.fxk.touch { background: rgba(255,177,61,.09); }
+.fxk.empty { opacity: .18; pointer-events: none; }
+.fxk-l { font: 400 14px var(--lcd); color: #F2C27A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; pointer-events: none; }
+.fxk-v { font: 400 17px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(255,170,60,.7); white-space: nowrap; pointer-events: none; }
+.fx-meas { height: 40px; display: flex; align-items: center; padding: 0 12px; }
+.fx-meas span { font: 400 14px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(255,170,60,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- barre de commandes en bas (comme le SMC-Mixer : tranches en haut, pages et transport en bas) ---- */
+body.barre-bas header.top { order: 2; flex-direction: column-reverse; }
+body.barre-bas main.screen { order: 1; }
+body.barre-bas #toast { bottom: auto; top: 24px; }
+body.barre-bas .layer-ban { bottom: auto; top: 4px; }
+body.barre-bas #learn { top: auto; bottom: 14px; }

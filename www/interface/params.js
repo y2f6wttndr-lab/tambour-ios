@@ -86,9 +86,19 @@ const PARAMS = (() => {
     'bbd.time': lin(0, 1, 'DELAY TEMPS', pct), 'bbd.fb': lin(0, 1, 'DELAY RÉINJ.', pct), 'bbd.tone': lin(0, 1, 'DELAY TON', pct), 'bbd.ret': lin(0, 1, 'DELAY RETOUR', pct),
     'bbd.mrate': lin(0, 1, 'DELAY MOD VIT.', pct), 'bbd.mdepth': lin(0, 1, 'DELAY MOD QTÉ', pct), 'bbd.sync': en(['LIBRE', 'TEMPO'], 'DELAY SYNC'),
     'rev.size': lin(0, 1, 'RÉVERB TAILLE', pct), 'rev.damp': lin(0, 1, 'RÉVERB AMORT.', pct), 'rev.pre': lin(0, 1, 'RÉVERB PRÉ-DÉL.', pct), 'rev.ret': lin(0, 1, 'RÉVERB RETOUR', pct),
-    'mst.thr': lin(0, 1, 'COMP SEUIL', pct), 'mst.amt': lin(0, 1, 'COMP QTÉ', pct), 'mst.drive': lin(0, 1, 'DRIVE MASTER', pct), 'mst.vol': lin(0, 1, 'VOLUME', pct),
-    'bus.thr': lin(0, 1, 'BUS BATT. SEUIL', pct), 'bus.amt': lin(0, 1, 'BUS BATT. QTÉ', pct)
+    'mst.thr': lin(0, 1, 'COMP SEUIL', pct), 'mst.amt': lin(0, 1, 'COMP QTÉ', pct), 'mst.drive': lin(0, 1, 'DRIVE MASTER', pct), 'mst.vol': lin(0, 1, 'VOL. SORTIE', pct),
+    'bus.thr': lin(0, 1, 'BUS BATT. SEUIL', pct), 'bus.amt': lin(0, 1, 'BUS BATT. QTÉ', pct),
+    // mastering intelligent : préréglage de mixage + 4 macros dont le nom (et le rôle) dépend du préréglage
+    'mstr.on': en(['ARRÊT', 'MARCHE'], 'MASTERING'),
+    'mstr.pre': en(((typeof TB !== 'undefined' && TB.mastering) ? TB.mastering.presets : []).map((p) => p.n), 'PRÉRÉGLAGE')
   };
+  for (let k = 0; k < 4; k++) {
+    const m = { type: 'lin', min: 0, max: 1, def: 0.5, fmt: pct };
+    Object.defineProperty(m, 'lbl', { enumerable: true, get: () => { const P = TB.mastering && TB.mastering.presets[TB.S.kit.mstr.pre | 0]; return P ? P.m[k] : 'MACRO ' + (k + 1); } });
+    FX['mstr.m' + k] = m;
+  }
+  // envoi aux effets de jeu (STRAWBERRY / VANILLA) : 8 pistes + retours delay/réverb
+  for (let k = 0; k < 9; k++) FX['pfxs.' + k] = en(['DIRECT', 'EFFETS'], k < 8 ? 'ENVOI FX T' + (k + 1) : 'ENVOI FX RETOURS');
   // ---- insert de chaque piste (touche R du SMC, FX de la tranche) : EQ → filtre + LFO → grain → drive → compresseur → sortie ----
   const db18 = (x) => (x > 0.005 ? '+' : '') + (Math.abs(x) < 0.005 ? '0' : (x * 18).toFixed(1)) + ' dB';
   const LFDL = ['1/16', '1/8', '1/4', '1/2', '1 MES.', '2 MES.', '4 MES.'];
@@ -122,7 +132,7 @@ const PARAMS = (() => {
     { n: 'COMB', t: 'up', f: (x) => (1 + x * 19).toFixed(1) + ' ms' }, { n: 'RING', t: 'up', f: (x) => hz(30 * Math.pow(2000 / 30, x)) },
     { n: 'CUTTER', t: 'st', L: ['1 MES.', '1/2', '1/4', '1/8', '1/16', '1/32', '1/64'] }, { n: 'TALKBOX', t: 'up', f: (x) => 'AEIOU'[Math.min(4, Math.round(x * 4))] },
     { n: 'VIBROFLANGE', t: 'bi', hi: 'FLANGER', lo: 'WOBBLE', f: (x) => Math.round(Math.abs(x - 0.5) * 200) + ' %' }, { n: 'DUB', t: 'st', L: ['1/8', '3/16', '1/4', '3/8', '1/2'] },
-    { n: 'TEMPO DELAY', t: 'st', L: ['1/16', '1/8', '3/16', '1/4', '3/8', '1/2'] }, { n: 'GATE', t: 'st', L: ['MOTIF 1', 'MOTIF 2', 'MOTIF 3', 'MOTIF 4', 'MOTIF 5', 'MOTIF 6', 'MOTIF 7', 'MOTIF 8'] }];
+    { n: 'TEMPO DELAY', t: 'st', L: ['1/16', '1/8', '3/16', '1/4', '3/8', '1/2'] }, { n: 'GATE', t: 'up', f: (x) => 'SEUIL ' + Math.round(-54 + x * 46) + ' dB' }];
   const pfxText = (k, x) => { const d = PFX[k]; return d.t === 'st' ? d.L[Math.min(d.L.length - 1, Math.floor(x * d.L.length))] : d.f(x); };
   // ---- résolutions du pas (quantisation) : durée d'un pas de la piste = 1/16 × DIV / MUL ----
   const RESL = [{ n: '1/64', div: 0, mul: 3 }, { n: '1/32', div: 0, mul: 1 }, { n: '1/24', div: 3, mul: 1 }, { n: '1/16', div: 0, mul: 0 }, { n: '1/12', div: 3, mul: 0 }, { n: '1/8', div: 1, mul: 0 }, { n: '1/4', div: 2, mul: 0 }];
@@ -153,9 +163,11 @@ const PARAMS = (() => {
     }
   }
   const FXPAGES = [
+    { n: 'MASTERING', k: ['mstr.on', 'mstr.pre', 'mstr.m0', 'mstr.m1', 'mstr.m2', 'mstr.m3', 'mst.vol', null] },
     { n: 'DELAY BBD', k: ['bbd.time', 'bbd.fb', 'bbd.tone', 'bbd.ret', 'bbd.mrate', 'bbd.mdepth', 'bbd.sync', null] },
     { n: 'RÉVERB · MASTER', k: ['rev.size', 'rev.damp', 'rev.pre', 'rev.ret', 'mst.thr', 'mst.amt', 'mst.drive', 'mst.vol'] },
-    { n: 'BUS BATTERIE', k: ['bus.thr', 'bus.amt', null, null, null, null, null, null] }];
+    { n: 'BUS BATTERIE · RETOURS', k: ['bus.thr', 'bus.amt', 'pfxs.8', null, null, null, null, null] },
+    { n: 'ENVOIS AUX EFFETS DE JEU', k: ['pfxs.0', 'pfxs.1', 'pfxs.2', 'pfxs.3', 'pfxs.4', 'pfxs.5', 'pfxs.6', 'pfxs.7'] }];
 
   // ---- description d'un réglage d'une piste (avec les noms qui dépendent de l'algorithme) ----
   function meta(i, k) {

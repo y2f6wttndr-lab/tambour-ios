@@ -321,8 +321,9 @@ const MIDI = (() => {
   function cfg(key) { const C = ST.ctrls || (ST.ctrls = {}); let c = C[key]; if (!c) c = C[key] = { on: 1, type: 'auto', role: 'auto', page2: 'pas', target: -1 }; return c; }
   function isSmcDev(a) { const k = kOf(a), c = cfg(k), d = devs.get(k); return c.type === 'smc' || (c.type === 'auto' && isSmcName(d ? d.name : a.label || a.name || k)); }
   function roleOf(a) {
-    const k = kOf(a), c = cfg(k); if (c.role === 'principal' || c.role === 'second') return c.role;
-    const f = [...devs.values()].find((y) => isSmcDev(y.key) && cfg(y.key).on && cfg(y.key).role !== 'second'); return !f || f.key === k ? 'principal' : 'second';
+    // tout SMC suit la page choisie à l'écran (MIXEUR, SÉQUENCEUR…) ; un SMC n'a sa propre page que s'il est réglé à la main en « second »
+    // (avant : le 2e port nommé « SMC » — USB + Bluetooth, ou 2 ports sur iPad — devenait « second », bloqué sur PAS À PAS)
+    const c = cfg(kOf(a)); return c.role === 'second' ? 'second' : 'principal';
   }
   // page d'un SMC : le principal suit la page commune (écran) ; un second SMC garde la sienne (choisie avec son propre ⏪)
   function pageOf(a) { const k = kOf(a); if (roleOf(k) === 'principal') return PAGES.cur(); const p = cfg(k).page2; return PAGES.D[p] ? p : 'pas'; }

@@ -192,7 +192,12 @@ const PISTES = (() => {
     function curveView() {
       const i = ST.sel, kv = TB.S.kit.v[i];
       if (ST.fxMode === 2) return { v: 'ins', t: ST.page ? 'GRAIN · DRIVE · COMP' : 'EQ · FILTRE' };
-      if (ST.fxMode) { const n = PARAMS.FXPAGES[Math.min(ST.page, PARAMS.FXPAGES.length - 1)].n; return { v: n.startsWith('DELAY') ? 'delay' : n.startsWith('BUS') ? 'bus' : 'rev', t: n.startsWith('DELAY') ? 'DELAY' : n.startsWith('BUS') ? 'COMPRESSEUR BUS' : 'RÉVERB · COMP' }; }
+      if (ST.fxMode) {
+        const n = PARAMS.FXPAGES[Math.min(ST.page, PARAMS.FXPAGES.length - 1)].n;
+        if (n.startsWith('MASTERING')) { const P = TB.mastering.presets[TB.S.kit.mstr.pre | 0]; return { v: 'mstr', t: 'MASTERING · ' + (P ? P.n : '') }; }
+        if (n.startsWith('ENVOIS')) return { v: 'sends', t: 'ENVOIS AUX EFFETS DE JEU' };
+        return { v: n.startsWith('DELAY') ? 'delay' : n.startsWith('BUS') ? 'bus' : 'rev', t: n.startsWith('DELAY') ? 'DELAY' : n.startsWith('BUS') ? 'COMPRESSEUR BUS' : 'RÉVERB · COMP' };
+      }
       const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k;
       if (kv.type === 'drum') return ks.includes('cutoff') ? { v: 'dfilt', t: 'FILTRE' } : { v: 'drum', t: 'DECAY' };
       const op = ks.map((k) => /^op(\d)\./.exec(k || '')).find((m) => m);
@@ -203,6 +208,8 @@ const PISTES = (() => {
     function sigOf(V) {
       const kv = TB.S.kit.v[ST.sel], K = TB.S.kit;
       if (ST.fxMode === 2) return V.v + V.t + ST.sel + JSON.stringify(kv.fx || {});
+      if (ST.fxMode && V.v === 'mstr') { const m = TB.mastering.state; return V.v + JSON.stringify(K.mstr) + (m ? [m.lu, m.ag, m.lr, m.gr].map((x) => Math.round(x * 2)).join(',') + m.g.map((x) => Math.round(x * 4)).join(',') : '-'); }
+      if (ST.fxMode && V.v === 'sends') return V.v + K.pfxs.join('');
       if (ST.fxMode) return V.v + JSON.stringify(V.v === 'delay' ? K.bbd : V.v === 'bus' ? K.bus : [K.rev, K.mst]);
       return V.v + (V.n || '') + ST.sel + kv.algo + '|' + kv.mode + '|' + kv.filt + JSON.stringify(kv.p);
     }
@@ -306,6 +313,35 @@ const PISTES = (() => {
           const ix = (u) => W - 132 + u * 118, iy = (v) => 130 - v * 118;
           c.save(); c.beginPath(); for (let k = 0; k <= 40; k++) { const db = -48 + k * 1.2, o = db < th ? db : th + (db - th) / ra, u = k / 40, v = clamp((o + 48) / 48); k ? c.lineTo(ix(u), iy(v)) : c.moveTo(ix(u), iy(v)); }
           c.strokeStyle = AMB; c.lineWidth = 2.5; c.stroke(); c.restore();
+          break;
+        }
+        case 'mstr': {
+          // haut : correction d'EQ du mastering (4 bandes, ±12 dB) ; bas : sonie visée et mesurée, gain auto, compression, limiteur ; à droite : sonie de sortie
+          const m = TB.mastering.state, M = TB.S.kit.mstr, P = TB.mastering.params(), on = M.on && m;
+          const g = on ? m.g : [0, 0, 0, 0], R0 = W - 40, top = 18, bot = H * 0.5, Xf = (f) => pad + Math.log(f / 20) / Math.log(1000) * (R0 - pad), Yd = (d) => (top + bot) / 2 - d / 12 * (bot - top) / 2;
+          const resp = (f) => { const r1 = f / 100, r4 = f / 8000, b2 = Math.log2(f / 300), b3 = Math.log2(f / 2500);
+            return g[0] / (1 + r1 * r1) + g[3] * (r4 * r4) / (1 + r4 * r4) + g[1] * Math.exp(-b2 * b2 / 0.9) + g[2] * Math.exp(-b3 * b3 / 1.1); };
+          c.save(); c.strokeStyle = 'rgba(255,177,61,.35)'; c.setLineDash([6, 6]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(pad, Yd(0)); c.lineTo(R0, Yd(0)); c.stroke(); c.restore();
+          c.save(); c.beginPath(); for (let k = 0; k <= 100; k++) { const f = 20 * Math.pow(1000, k / 100), x = Xf(f), y = Yd(resp(f)); k ? c.lineTo(x, y) : c.moveTo(x, y); }
+          c.strokeStyle = AMB; c.lineWidth = 3.5; c.globalAlpha = on ? 1 : 0.35; c.stroke(); c.restore();
+          [['100', 100], ['300', 300], ['2,5k', 2500], ['8k', 8000]].forEach(([t, f]) => txt(t, Xf(f) - 14, bot + 26));
+          if (!M.on) { txt('MASTERING ARRÊTÉ', pad, bot + 80); txt('V1 = MARCHE', pad, bot + 112); break; }
+          const f1 = (x) => (x > 0 ? '+' : '') + x.toFixed(1);
+          txt('VISÉ ' + P.lu.toFixed(1) + ' LUFS', pad, bot + 70);
+          txt('MIX  ' + (m ? m.lu.toFixed(1) : '—') + '  GAIN ' + (m ? f1(m.ag) : '—'), pad, bot + 102);
+          txt('COMP ' + (m ? '-' + m.gr.toFixed(1) : '—') + '  LIM ' + (m ? '-' + m.lr.toFixed(1) : '—'), pad, bot + 134);
+          if (m) { const v = clamp((m.out + 30) / 30); c.save(); c.fillStyle = 'rgba(255,177,61,.2)'; c.fillRect(W - 28, top, 14, H - 2 * top); c.fillStyle = AMB; c.fillRect(W - 28, top + (H - 2 * top) * (1 - v), 14, (H - 2 * top) * v); c.restore(); }
+          break;
+        }
+        case 'sends': {
+          // pistes envoyées aux effets de jeu (pleines) ou directes (vides)
+          const n = 9, bw = (W - 2 * pad) / n;
+          for (let k = 0; k < n; k++) {
+            const on = !!TB.S.kit.pfxs[k], x = pad + k * bw + 6, w = bw - 12, y = 34, h = H - 80;
+            c.save(); c.strokeStyle = AMB; c.lineWidth = 2.5; c.globalAlpha = on ? 1 : 0.4; c.strokeRect(x, y, w, h);
+            if (on) { c.fillStyle = 'rgba(255,177,61,.3)'; c.fillRect(x, y, w, h); }
+            c.restore(); txt(k < 8 ? String(k + 1) : 'R', x + w / 2 - 6, H - 18);
+          }
           break;
         }
         case 'delay': {
@@ -427,10 +463,12 @@ const PISTES = (() => {
   function chanKey(b, row, i) {
     let B = null;
     const idOf = () => { const R = PAGES.rowDef(null, row); return R && R.id ? R.id(i) : null; };
+    // une touche qui a un menu (page MORPHING) agit au relâché, pour que l'appui long ouvre le menu sans déclencher l'action
     press(b, {
-      down: () => { B = PAGES.rowDef(null, row); if (B && B.down) B.down(i); CTRL.emit('state', 'btn'); },
+      down: () => { B = PAGES.rowDef(null, row); if (B && B.down && !B.tap) B.down(i); CTRL.emit('state', 'btn'); },
       up: () => { if (B && B.up) B.up(i); B = null; },
-      long: () => { const id = idOf(); if (id) menu(b, id); },
+      tap: () => { const R = PAGES.rowDef(null, row); if (R && R.tap) { R.tap(i); CTRL.emit('state', 'btn'); } },
+      long: () => { const R = PAGES.rowDef(null, row); if (R && R.menu) { R.menu(b, i); return; } const id = idOf(); if (id) menu(b, id); },
       id: idOf,
       tip: () => { const R = PAGES.rowDef(null, row); return R ? (row === 'SEL' ? '■' : row) + ' (bouton ' + (row === 'SEL' ? 'carré' : row) + ' de la tranche ' + (i + 1) + ' du SMC) · ' + R.t + ' · page ' + PAGES.name(PAGES.cur()) + (R.id ? '\nAppui long : APPRENDRE MIDI' : '') : null; }
     });
@@ -469,11 +507,11 @@ const PISTES = (() => {
         const pg = PAGES.cur();
         keyView(kE, 'SEL', i, pg); keyView(kM, 'M', i, pg); keyView(kS, 'S', i, pg); keyView(kR, 'R', i, pg);
         el.classList.toggle('soloed-out', CTRL.anySolo() && !ST.solo[i]);
-        const f = fid(), kid = knid(), mo = f.startsWith('morph'), x = CTRL.get01(f), c = CTRL.get01(kid), g = MIDI.ghost(f), kt = CTRL.text(kid), s = f + x.toFixed(4) + kid + c.toFixed(4) + g + kt;
+        const f = fid(), kid = knid(), mo = f.startsWith('morph'), x = CTRL.get01(f), c = CTRL.get01(kid), g = MIDI.ghost(f), kt = CTRL.text(kid), s = f + x.toFixed(4) + kid + c.toFixed(4) + g + kt + (mo && TB.morph.has(i));
         if (s !== last) {
           last = s; cap.style.top = (3 + (1 - x) * 122).toFixed(1) + 'px';
           gh.style.display = g == null ? 'none' : 'block'; if (g != null) gh.style.top = (23 + (1 - g) * 122).toFixed(1) + 'px';
-          lv.textContent = mo ? 'MORPH ' + CTRL.text('morph:' + i) : Math.round(x * 100) + ' %';
+          lv.textContent = mo ? (TB.morph.has(i) ? 'B ' + Math.round(x * 100) + ' %' : 'A SEUL') : Math.round(x * 100) + ' %';
           rot.style.transform = 'rotate(' + (-135 + 270 * c).toFixed(1) + 'deg)'; kv.textContent = kt; kl.textContent = PAGES.stripKnobLabel(pg);
         }
         if (++fr % 4 === 0) {
@@ -533,10 +571,10 @@ const PISTES = (() => {
         pS.set(now - hitT[1] < 260 ? 'warm' : ''); pA.set(now - hitT[2] < 260 ? 'warm' : ''); pM.set(now - hitT[3] < 260 ? 'warm' : '');
         const pg = PAGES.cur(); lamps.forEach((el2, k) => { const R = PAGES.rowDef(pg, ['M', 'S', 'R', 'SEL'][k]); el2.classList.toggle('on', !!(R && R.on && R.on(i))); });
         const fid = PAGES.faderId(pg, i), kid = PAGES.stripKnob(pg, i), x = CTRL.get01(fid), g = MIDI.ghost(fid), pn = CTRL.presetName(i), kl = PAGES.stripKnobLabel(pg);
-        const s = fid + x.toFixed(3) + g + kid + CTRL.text(kid) + pn + ST.userMute[i] + ST.solo[i];
+        const s = fid + x.toFixed(3) + g + kid + CTRL.text(kid) + pn + ST.userMute[i] + ST.solo[i] + TB.morph.has(i);
         if (s !== last) {
           last = s;
-          l1.textContent = (fid.startsWith('morph') ? 'MORPH ' + CTRL.text(fid) : 'NIV ' + Math.round(x * 100) + ' %') + (g != null ? ' ◂' + Math.round(g * 100) : '') + (ST.userMute[i] ? ' MUTE' : ST.solo[i] ? ' SOLO' : '');
+          l1.textContent = (fid.startsWith('morph') ? (TB.morph.has(i) ? 'B ' + Math.round(x * 100) + ' %' : 'A SEUL') : 'NIV ' + Math.round(x * 100) + ' %') + (g != null ? ' ◂' + Math.round(g * 100) : '') + (ST.userMute[i] ? ' MUTE' : ST.solo[i] ? ' SOLO' : '');
           const sk = { FILTRE: 'FILT', 'ENVOI FX': 'ENV', NIVEAU: 'NIV', PANO: 'PANO' }[kl] || (kid.startsWith('mac:') ? MACRO.name(i, +kid.split(':')[2]).slice(0, 6) : kl.slice(0, 6));
           l2.textContent = sk + ' ' + CTRL.text(kid);
           l3.textContent = pn.length > 17 ? pn.slice(0, 16) + '…' : pn;

@@ -3,6 +3,9 @@
  * Pistes 5–8 : VOIX, FM, ANIMAUX, NAPPES en temps réel (AudioWorklet), polyphoniques, jouables au clavier MIDI.
  * Modules sonores (moteur/modules.js) : TB-303 (pistes 5–8), ÉCHANTILLONS (toutes les pistes) ; chaque piste choisit son moteur (TB.setType).
  * Effets de TAMBOUR·4 : BBD stéréo, réverb à convolution, compresseur/drive/limiteur master, + compresseur de bus batterie.
+ * Effets de jeu (STRAWBERRY / VANILLA) sur un bus à part : chaque piste (et les retours delay/réverb) y est envoyée ou non (S.kit.pfxs).
+ * Mastering intelligent (S.kit.mstr) : préréglage + 4 macros → EQ adaptative, colle, saturation, image, sonie visée, limiteur.
+ * Morphing : chaque piste peut avoir un son B (S.kit.mb, autre moteur possible) joué en même temps que son son A ; S.kit.mx dose le mélange.
  * Séquenceur de TAMBOUR·4 (Div, Mult, longueurs, modes, proba, odds, ratchets, locks, groove, shuffle) + durée de gate par pas.
  * API : TB.init(), TB.noteOn(piste, note, vélocité), TB.noteOff(piste, note), TB.setParam(piste, nom, valeur), TB.play(), TB.stop(),
  *       TB.random.style(piste, style), TB.random.full(piste), TB.midi.enable(), TB.render(secondes) → AudioBuffer, TB.wav(buffer) → Blob.
@@ -48,7 +51,12 @@ const modOf=t=>MODS[t]||null,playerOf=i=>{const m=MODS[S.kit.v[i].type];return m
 const tuneOfHz=(a,hz)=>{const[lo,hi]=ALG[a].rg||[200,2000];return clamp(Math.log(hz/lo)/Math.log(hi/lo));};
 // [interface] insert de chaque piste (EQ, filtre + LFO, grain, drive, compresseur, sortie) : valeurs 0..1 ou −1..1, neutres par défaut
 const FXDEF={lo:0,mid:0,mf:.5,hi:0,flt:0,res:.25,lfr:.5,lfd:0,bits:0,sr:0,drv:0,cmp:0,crel:.35,out:.5},fxDef=()=>Object.assign({},FXDEF);
-function fixKit(k){if(k&&k.v)k.v.forEach(kv=>{kv.fx=Object.assign(fxDef(),kv.fx||{});});return k;}
+// envoi aux effets de jeu (8 pistes + retours delay/réverb), mastering, couches B du morphing : ajoutés aux anciens kits
+const mstrDef=()=>({on:1,pre:0,m0:.5,m1:.5,m2:.5,m3:.5});
+function fixKit(k){if(k&&k.v){k.v.forEach(kv=>{kv.fx=Object.assign(fxDef(),kv.fx||{});});
+ const ps=Array.isArray(k.pfxs)?k.pfxs:[];k.pfxs=Array.from({length:9},(_,j)=>ps[j]==null?1:ps[j]);k.mstr=Object.assign(mstrDef(),k.mstr||{});
+ k.mb=Array.from({length:NV},(_,j)=>Array.isArray(k.mb)&&k.mb[j]?k.mb[j]:null);k.mx=Array.from({length:NV},(_,j)=>Array.isArray(k.mx)?clamp(+k.mx[j]||0):0);
+ k.mb.forEach(b=>{if(b)b.fx=Object.assign(fxDef(),b.fx||{});});}return k;}
 function drumDef(id,mode,filt,p){return{type:'drum',algo:AI[id],mode,filt,choke:0,poly:1,style:'',char:'',fx:fxDef(),
  p:Object.assign({tune:.5,decay:.4,p1:.5,p2:.5,click:0,punch:0,pcurve:.5,sat:0,noise:0,ndec:.3,ncol:.6,crush:0,var:0,velb:0,pan:0,cutoff:1,drive:0,send:0,level:.8},p)};}
 function synthDef(kind,root,mix){return{type:kind,root,mix:Object.assign({drive:0,send:0,level:.7},mix),p:DEFS[kind](),fx:fxDef()};}
@@ -61,7 +69,8 @@ const defKit=()=>({v:[
  synthDef('animal',72,{send:.35,level:.55}),synthDef('nappe',60,{send:.4,level:.5})],
  bbd:{time:.45,fb:.4,tone:.5,ret:.6,mrate:.3,mdepth:.2,sync:1},rev:{size:.45,damp:.5,pre:.15,ret:.35},
  mst:{thr:.3,amt:.35,drive:.1,vol:.8},bus:{thr:.25,amt:.3},
- lfo:{rate:.45,shape:0,sync:1,dest:[0,0,0,5,0,0,0,0],depth:[0,0,0,.3,0,0,0,0]}});
+ lfo:{rate:.45,shape:0,sync:1,dest:[0,0,0,5,0,0,0,0],depth:[0,0,0,.3,0,0,0,0]},
+ pfxs:[1,1,1,1,1,1,1,1,1],mstr:mstrDef(),mb:Array(NV).fill(null),mx:Array(NV).fill(0)});
 const newStep=()=>({on:0,acc:0,rat:1,pr:0,odds:0,lk:null,nt:0,gt:1});
 const newTrack=()=>({s:Array.from({length:64},newStep),mode:0,div:0,mul:0,len:16,mute:0,grv:1});
 const newPat=()=>({t:Array.from({length:NV},newTrack),shuf:0,grv:0,galgo:0,ton:{on:0,root:0,sc:0,drums:1}});
@@ -87,7 +96,7 @@ function redo(){commit();if(!H.r.length)return false;H.u.push(H.cur);restore(H.r
 
 /* ============================ CONTEXTE AUDIO ============================ */
 let ctx=null,G=null,SR=48000,LIVE=null,O=null,wkReady=new WeakMap();
-const nodes=Array(NV).fill(null);
+const nodes=Array(NV).fill(null),nodesB=Array(NV).fill(null);let quietP=0;
 // le module est fabriqué à partir du texte de la fonction : blob (https, localhost) puis data: (fichier ouvert en local, file://)
 let WKSRC=null,WKURL=null;
 async function loadWorklet(c){if(wkReady.get(c))return;if(!c.audioWorklet)throw new Error('AudioWorklet indisponible (navigateur trop ancien ou page non sécurisée)');
@@ -109,28 +118,36 @@ function mkDyn(c,clip){const n=new AudioWorkletNode(c,'tb-dyn',{numberOfInputs:1
 function buildGraph(c){const g=()=>c.createGain(),sum=g(),comp=mkDyn(c),mk=g(),md=mkDrive(c),vol=g(),an=c.createAnalyser();
  comp.attack.value=.015;comp.release.value=.35;comp.knee.value=8;an.fftSize=1024;
  const lim=mkDyn(c,true);lim.threshold.value=-1.5;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.002;lim.release.value=.12;
- // [interface] effets de jeu (16, sur tout le mix) entre le volume et le limiteur
- const pfx=new AudioWorkletNode(c,'tb-pfx',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});
- sum.connect(comp);comp.connect(mk);mk.connect(md.i);md.o.connect(vol);vol.connect(pfx);pfx.connect(lim);lim.connect(an);an.connect(c.destination);
- // bus batterie : compresseur dédié aux pistes 1–4
+ // [interface] effets de jeu (16) : bus à part ; seules les pistes envoyées (et les retours, si demandé) y passent, puis tout rejoint le master
+ const fxIn=g(),pfx=new AudioWorkletNode(c,'tb-pfx',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{on:Array.from(PFX.on),x:Array.from(PFX.x),bpm:S.bpm}});fxIn.connect(pfx);pfx.connect(sum);
+ // mastering intelligent après le compresseur et le drive master ; le volume général vient ensuite (il ne fausse pas la sonie visée)
+ const mst=new AudioWorkletNode(c,'tb-mst',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{p:mstrParams()}});
+ mst.port.onmessage=(e)=>{if(G&&G.mst===mst)MSTR.st=e.data;};
+ sum.connect(comp);comp.connect(mk);mk.connect(md.i);md.o.connect(mst);mst.connect(vol);vol.connect(lim);lim.connect(an);an.connect(c.destination);
+ // bus batterie : compresseur dédié aux pistes 1–4 ; un second, aux mêmes réglages, pour celles qui passent par les effets de jeu
  const bus=g(),bcomp=mkDyn(c),bmk=g();bcomp.attack.value=.006;bcomp.release.value=.12;bcomp.knee.value=4;bus.connect(bcomp);bcomp.connect(bmk);bmk.connect(sum);
+ const busF=g(),bcompF=mkDyn(c),bmkF=g();bcompF.attack.value=.006;bcompF.release.value=.12;bcompF.knee.value=4;busF.connect(bcompF);bcompF.connect(bmkF);bmkF.connect(fxIn);
+ // retours delay + réverb : directs ou par les effets de jeu
+ const rb=g(),retD=g(),retF=g();rb.connect(retD);retD.connect(sum);rb.connect(retF);retF.connect(fxIn);
  // BBD stéréo
  const bin=g(),bhp=c.createBiquadFilter(),dl=c.createDelay(3),lp=c.createBiquadFilter(),sat=c.createWaveShaper(),fb=g(),ret=g(),mo=c.createOscillator(),mg=g();
  bhp.type='highpass';bhp.frequency.value=90;lp.type='lowpass';sat.curve=curve(.6);
  const pL=c.createStereoPanner(),pR=c.createStereoPanner(),dl2=c.createDelay(3),lp2=c.createBiquadFilter(),sat2=c.createWaveShaper(),fb2=g(),mg2=g(),ret2=g();
  pL.pan.value=-.55;pR.pan.value=.55;lp2.type='lowpass';sat2.curve=curve(.6);
- bin.connect(bhp);bhp.connect(dl);dl.connect(lp);lp.connect(sat);sat.connect(fb);fb.connect(dl);sat.connect(ret);ret.connect(pL);pL.connect(sum);
- bhp.connect(dl2);dl2.connect(lp2);lp2.connect(sat2);sat2.connect(fb2);fb2.connect(dl2);sat2.connect(ret2);ret2.connect(pR);pR.connect(sum);
+ bin.connect(bhp);bhp.connect(dl);dl.connect(lp);lp.connect(sat);sat.connect(fb);fb.connect(dl);sat.connect(ret);ret.connect(pL);pL.connect(rb);
+ bhp.connect(dl2);dl2.connect(lp2);lp2.connect(sat2);sat2.connect(fb2);fb2.connect(dl2);sat2.connect(ret2);ret2.connect(pR);pR.connect(rb);
  mo.connect(mg);mg.connect(dl.delayTime);mo.connect(mg2);mg2.connect(dl2.delayTime);mo.start();
  // pistes
- const V=Array.from({length:NV},(_,i)=>{const inp=g(),dr=mkDrive(c),send=g(),lvl=g(),pan=c.createStereoPanner(),scp=c.createAnalyser();scp.fftSize=512;let flt=null;
-  if(KIND[i]=='drum'){flt=c.createBiquadFilter();flt.Q.value=.707;inp.connect(flt);flt.connect(dr.i);}else inp.connect(dr.i);
+ // pistes : son A (inp) et son B du morphing (inB) dosés par xA / xB, puis la tranche de la piste ; sortie directe (dry) ou vers les effets de jeu (wet)
+ const V=Array.from({length:NV},(_,i)=>{const inp=g(),inB=g(),xA=g(),xB=g(),dr=mkDrive(c),send=g(),lvl=g(),pan=c.createStereoPanner(),scp=c.createAnalyser(),dry=g(),wet=g();scp.fftSize=512;let flt=null;
+  xB.gain.value=0;wet.gain.value=0;inp.connect(xA);inB.connect(xB);
+  if(KIND[i]=='drum'){flt=c.createBiquadFilter();flt.Q.value=.707;xA.connect(flt);xB.connect(flt);flt.connect(dr.i);}else{xA.connect(dr.i);xB.connect(dr.i);}
   const ins=new AudioWorkletNode(c,'tb-ins',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{p:clone((S.kit.v[i]&&S.kit.v[i].fx)||FXDEF),bpm:S.bpm,t0:0}});
-  pan.pan.value=[0,-.22,.06,.28,0,0,0,0][i];dr.o.connect(ins);ins.connect(send);send.connect(bin);ins.connect(lvl);lvl.connect(pan);pan.connect(KIND[i]=='drum'?bus:sum);pan.connect(scp);
-  return{inp,flt,dr,ins,send,lvl,pan,scp,cur:[],fxs:''};});
+  pan.pan.value=[0,-.22,.06,.28,0,0,0,0][i];dr.o.connect(ins);ins.connect(send);send.connect(bin);ins.connect(lvl);lvl.connect(pan);pan.connect(dry);pan.connect(wet);dry.connect(KIND[i]=='drum'?bus:sum);wet.connect(KIND[i]=='drum'?busF:fxIn);pan.connect(scp);
+  return{inp,inB,xA,xB,flt,dr,ins,send,lvl,pan,scp,dry,wet,cur:[],curB:[],fxs:''};});
  const rpre=c.createDelay(.5),conv=c.createConvolver(),rhp=c.createBiquadFilter(),rret=g();rhp.type='highpass';rhp.frequency.value=120;
- bin.connect(rhp);rhp.connect(rpre);rpre.connect(conv);conv.connect(rret);rret.connect(sum);
- return{c,sum,comp,mk,md,vol,pfx,an,lim,bcomp,bmk,dl,lp,fb,ret,mo,mg,dl2,lp2,fb2,mg2,pR,ret2,rpre,conv,rret,irk:'',V,last:Array.from({length:NV},()=>({}))};}
+ bin.connect(rhp);rhp.connect(rpre);rpre.connect(conv);conv.connect(rret);rret.connect(rb);
+ return{c,sum,comp,mk,md,vol,pfx,fxIn,mst,an,lim,bcomp,bmk,bcompF,bmkF,retD,retF,dl,lp,fb,ret,mo,mg,dl2,lp2,fb2,mg2,pR,ret2,rpre,conv,rret,irk:'',V,last:Array.from({length:NV},()=>({}))};}
 function use(g){G=g;ctx=g.c;SR=ctx.sampleRate;}
 const revLen=x=>.3+x*x*5.2;
 function makeIR(size,damp){const L=revLen(size),n=Math.ceil(L*SR),b=ctx.createBuffer(2,n,SR);
@@ -141,25 +158,81 @@ function applyParams(){if(!G)return;const K=S.kit,B=K.bbd,ms=K.mst,T=ctx.current
  sp(G.rret.gain,R2.ret*R2.ret*1.6);sp(G.rpre.delayTime,R2.pre*.25);const k=Math.round(R2.size*50)+','+Math.round(R2.damp*50);if(k!==G.irk){G.irk=k;G.conv.buffer=makeIR(R2.size,R2.damp);}
  K.v.forEach((kv,i)=>{const V=G.V[i];if(V.flt){V.flt.type=kv.type=='drum'?['lowpass','bandpass','highpass'][kv.filt||0]:'lowpass';if(kv.type!='drum')sp(V.flt.frequency,Math.min(20000,SR*.45));}
   if(kv.type!='drum'){V.dr.set(kv.mix.drive);sp(V.send.gain,kv.mix.send*kv.mix.send);sp(V.lvl.gain,kv.mix.level*kv.mix.level*1.2);}
-  if(V.ins&&kv.fx){const f=JSON.stringify(kv.fx);if(f!==V.fxs){V.fxs=f;V.ins.port.postMessage({y:'P',p:kv.fx});}}});
+  if(V.ins&&kv.fx){const f=JSON.stringify(kv.fx);if(f!==V.fxs){V.fxs=f;V.ins.port.postMessage({y:'P',p:kv.fx});}}
+  const se=K.pfxs[i]?1:0;if(O){V.wet.gain.value=se;V.dry.gain.value=1-se;}else{sp(V.wet.gain,se);sp(V.dry.gain,1-se);}morphGains(i);});
+ {const se=K.pfxs[8]?1:0;if(O){G.retF.gain.value=se;G.retD.gain.value=1-se;}else{sp(G.retF.gain,se);sp(G.retD.gain,1-se);}}
  sp(G.dl.delayTime,bbdTime());sp(G.dl2.delayTime,Math.min(2.9,bbdTime()*1.012+.013));sp(G.fb.gain,B.fb*.9);sp(G.fb2.gain,B.fb*.9);
  sp(G.lp.frequency,600*Math.pow(15,B.tone));sp(G.lp2.frequency,600*Math.pow(15,B.tone)*.92);sp(G.ret.gain,B.ret*1.1);sp(G.ret2.gain,B.ret*1.1);
  sp(G.mo.frequency,.05*Math.pow(160,B.mrate));sp(G.mg.gain,B.mdepth*.006);sp(G.mg2.gain,-B.mdepth*.006);
  const r=1+ms.amt*11;G.comp.threshold.setTargetAtTime(-ms.thr*40,T,.02);G.comp.ratio.setTargetAtTime(r,T,.02);
  sp(G.mk.gain,Math.pow(10,ms.thr*40*(1-1/r)*.45/20));G.md.set(ms.drive);sp(G.vol.gain,ms.vol*ms.vol*1.1);
- const bu=K.bus,br=1+bu.amt*7;G.bcomp.threshold.setTargetAtTime(-bu.thr*36,T,.02);G.bcomp.ratio.setTargetAtTime(br,T,.02);sp(G.bmk.gain,Math.pow(10,bu.thr*36*(1-1/br)*.4/20));
+ const bu=K.bus,br=1+bu.amt*7;for(const[bc,bm]of[[G.bcomp,G.bmk],[G.bcompF,G.bmkF]]){bc.threshold.setTargetAtTime(-bu.thr*36,T,.02);bc.ratio.setTargetAtTime(br,T,.02);sp(bm.gain,Math.pow(10,bu.thr*36*(1-1/br)*.4/20));}
+ postMst();
  G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);}
 // latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', pour les machines qui craquent)
 const LATK='tambour5.latence';function latPref(){try{return localStorage.getItem(LATK)||'min';}catch(e){return'min';}}
 function setLatPref(v){try{localStorage.setItem(LATK,v);}catch(e){}}
 async function init(){if(LIVE)return TB;const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();try{c=new AC({latencyHint:lh=='min'?0:lh=='stable'?'balanced':'interactive'});}catch(e){c=new AC({latencyHint:'interactive'});}
- await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();
+ await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);for(let i=0;i<NV;i++)syncNodeB(i);applyParams();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  if(ctx.state!='running')await ctx.resume().catch(()=>{});return TB;}
 function mkNode(i,events){const kv=S.kit.v[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[]}});
  n.connect(G.V[i].inp);n._kind=kv.type;if(!O)nodes[i]=n;return n;}
 // [modules] un module « player » (échantillons) reçoit les messages des notes au lieu du worklet, aussi pendant un rendu hors ligne
-function post(i,m){const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n)n.port.postMessage(m);}
+function post(i,m){if(quietP)return;if(m&&S.kit.mb[i]&&(m.y=='on'||m.y=='off'||m.y=='all'||m.y=='sus'||m.y=='pb'))routeB(i,m);const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n)n.port.postMessage(m);}
+
+/* ============================ MORPHING : son B joué en même temps que le son A ============================ */
+// S.kit.mb[i] : son B de la piste (n'importe quel moteur du worklet ou la batterie), déclenché par les mêmes notes que le son A ;
+// S.kit.mx[i] : dosage A/B à puissance constante (0 = A seul, 0,5 = les deux, 1 = B seul) ; niveaux A et B rapprochés automatiquement.
+function typesB(){const L=['drum','voix','fm','animal','nappe'];for(const id in MODS)if(!MODS[id].player&&MODS[id].dsp)L.push(id);return L;}
+const lvlOf=kv=>kv?(kv.type=='drum'?(kv.p.level==null?.8:kv.p.level):(kv.mix&&kv.mix.level!=null?kv.mix.level:.7)):.7;
+function morphGains(i){if(!G)return;const V=G.V[i],B=S.kit.mb[i],x=B?clamp(S.kit.mx[i]||0):0;
+ const la=Math.max(.05,lvlOf(S.kit.v[i])),lf=B?clamp(Math.pow(lvlOf(B)/la,2),.05,6):0,a=B?Math.cos(x*Math.PI/2):1,b=B?Math.sin(x*Math.PI/2)*lf:0;
+ if(O){V.xA.gain.value=a;V.xB.gain.value=b;}else{sp(V.xA.gain,a);sp(V.xB.gain,b);}}
+const rootA=i=>KIND[i]=='drum'?60:(S.kit.v[i].root||60);
+function postB(i,m){if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.evB[i].push(m);return;}const n=nodesB[i];if(n)n.port.postMessage(m);}
+function routeB(i,m){const B=S.kit.mb[i];if(!B||!ctx)return;const rel=m.n!=null?m.n-rootA(i):0;
+ if(B.type=='drum'){if(m.y=='on')drumHitB(i,Math.max(m.t==null?ctx.currentTime:m.t,ctx.currentTime),m.v==null?1:m.v,rel);return;}
+ if(m.y=='on'||m.y=='off'){const o=Object.assign({},m);o.n=Math.max(0,Math.min(127,Math.round((B.root||60)+rel)));postB(i,o);}else postB(i,Object.assign({},m));}
+function hitB(i,t,vel,rel){const B=S.kit.mb[i];if(!B)return;if(B.type=='drum'){drumHitB(i,t,vel,rel);return;}
+ const n=Math.max(0,Math.min(127,Math.round((B.root||60)+rel)));postB(i,{y:'on',n,v:clamp(vel),t});postB(i,{y:'off',n,t:t+Math.max(.08,base16()*.9)});}
+function drumHitB(v,t,vel,nt){const B=S.kit.mb[v],P={algo:B.algo,mode:B.mode,nt:nt||0,q:S.quant};for(const k of RK)P[k]=clamp(B.p[k]);
+ const gb=getBuf(v+NV,P,!!(playing&&!O)),src=ctx.createBufferSource(),g=ctx.createGain();src.buffer=gb.b;if(gb.r!==1)src.playbackRate.value=gb.r;
+ g.gain.value=clamp(vel,0,1.5);src.connect(g);g.connect(G.V[v].inB);src.start(t);
+ const cur=G.V[v].curB,poly=Math.max(1,B.poly|0);while(cur.length>=poly){const c=cur.shift();c.g.gain.setTargetAtTime(0,t,.004);try{c.src.stop(t+.04)}catch(e){}}
+ cur.push({src,g});src.onended=()=>{const k=cur.findIndex(x=>x.src===src);if(k>=0)cur.splice(k,1);};}
+function mkNodeB(i,events){const B=S.kit.mb[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:B.type,params:clone(B.p),events:events||[]}});
+ n.connect(G.V[i].inB);n._kind=B.type;if(!O)nodesB[i]=n;return n;}
+function syncNodeB(i){if(!ctx||O||!LIVE||G!==LIVE)return;const B=S.kit.mb[i],n=nodesB[i],wk=!!(B&&B.type!='drum');
+ if(n&&(!wk||n._kind!==B.type)){try{n.port.postMessage({y:'all'});n.disconnect();}catch(e){}nodesB[i]=null;}
+ if(wk){if(!nodesB[i])mkNodeB(i);else nodesB[i].port.postMessage({y:'P',p:clone(B.p)});}morphGains(i);}
+function setB(i,o){if(o&&!typesB().includes(o.type))return false;const was=S.kit.mb[i];S.kit.mb[i]=o?clone(o):null;if(S.kit.mb[i])S.kit.mb[i].fx=Object.assign(fxDef(),S.kit.mb[i].fx||{});
+ if(!o)S.kit.mx[i]=0;else if(!was&&!(S.kit.mx[i]>0))S.kit.mx[i]=.5;syncNodeB(i);emit({type:'kit',v:i});return true;}
+function setMorphX(i,x){S.kit.mx[i]=clamp(x);morphGains(i);}
+// échanger A et B : le son B devient le son de la piste (pour le modifier), le dosage s'inverse (même mélange à l'oreille)
+function swapB(i){const A=S.kit.v[i],B=S.kit.mb[i];if(!B)return false;if(B.type!==A.type&&!typesOf(i).some(x=>x.id===B.type))return false;if(!typesB().includes(A.type))return false;
+ const fx=A.fx;S.kit.v[i]=clone(B);S.kit.v[i].fx=Object.assign(fxDef(),fx||{});S.kit.mb[i]=clone(A);S.kit.mx[i]=1-clamp(S.kit.mx[i]||0);
+ syncKinds();pushParams(i);syncNodeB(i);applyParams();emit({type:'kit',v:i});return true;}
+// son B au hasard, du moteur demandé (par défaut celui du B actuel, sinon celui de la piste)
+function randB(i,type){const keep=S.kit.v[i],cur=S.kit.mb[i],TB_=typesB();type=type||(cur?cur.type:keep.type);if(!TB_.includes(type))type=TB_.includes(keep.type)?keep.type:'voix';
+ let base;if(type===keep.type)base=clone(keep);else if(cur&&cur.type===type)base=clone(cur);else if(type=='drum')base=clone(defKit().v[R()*4|0]);else{const m=modOf(type);base=synthDef(type,m&&m.root!=null?m.root:ROOTS[type]||60,{});}
+ let out=null;quietP=1;try{S.kit.v[i]=base;if(type===keep.type)randStyle(i,keep.style||null,'',1.7);else randFull(i);out=clone(S.kit.v[i]);}finally{S.kit.v[i]=keep;quietP=0;pushParams(i);applyParams();}
+ setB(i,out);return S.kit.mb[i];}
+function copyB(i,j){const o=S.kit.v[j];if(!o||!typesB().includes(o.type))return false;return setB(i,o);}
+
+/* ============================ MASTERING INTELLIGENT ============================ */
+// préréglages de mixage : cibles d'équilibre (dB par bande, relatives aux médiums), 4 macros propres à chaque préréglage → réglages du DSP tb-mst
+const MPRE=[
+ {n:'ÉQUILIBRÉ',m:['INTENSITÉ','CHALEUR','AIR','SONIE'],f:(a,b,c,d)=>({tB:[1,-1,0,-5],auto:.25+.55*a,rng:3+4*a,st:[0,(b-.5)*3,0,(c-.5)*6],thr:-10-12*a,ra:1.5+1.5*a,at:.02,rl:.2,kn:6,cmix:.55+.3*a,schp:90,drv:.05+.45*b,smix:.6,wid:1+.3*(c-.5),mono:120,monoA:.8,lu:-16+9*d,ceil:-1,lrl:.08})},
+ {n:'PUNCH',m:['PUNCH','GRAVE','CLAQUE','SONIE'],f:(a,b,c,d)=>({tB:[2,-1.5,.5,-6],auto:.45,rng:5,st:[(b-.5)*8,0,(c-.5)*6,(c-.5)*2],thr:-14-8*a,ra:2+2.5*a,at:.03+.02*a,rl:.12,kn:4,cmix:.5+.35*a,schp:110,drv:.15+.2*a,smix:.5,wid:1.05,mono:130,monoA:.9,lu:-16+9*d,ceil:-1,lrl:.06})},
+ {n:'CLUB',m:['SUB','PRESSION','LARGEUR','BRILLANCE'],f:(a,b,c,d)=>({tB:[3,-2,0,-4],auto:.5,rng:5,st:[(a-.5)*8,-1,0,(d-.5)*6],thr:-14-10*b,ra:2.5+2.5*b,at:.01,rl:.08,kn:4,cmix:.7+.25*b,schp:120,drv:.1+.3*d,smix:.5,wid:1+.6*c,mono:90+110*a,monoA:1,lu:-12+5*b,ceil:-.8,lrl:.05})},
+ {n:'LO-FI CHAUD',m:['CHALEUR','USURE','POMPE','SONIE'],f:(a,b,c,d)=>({tB:[1,1.5,0,-10],auto:.4,rng:6,st:[0,1.5*b,0,-10*b],thr:-16-8*c,ra:2.5+5*c,at:.005,rl:.2+.4*c,kn:6,cmix:.45+.45*c,schp:60,drv:.3+.6*a,smix:.6+.3*a,wid:1-.5*b,mono:150,monoA:.6+.4*b,lu:-18+9*d,ceil:-1.2,lrl:.12})},
+ {n:'AMBIENT',m:['ESPACE','DOUCEUR','PROFONDEUR','DYNAMIQUE'],f:(a,b,c,d)=>({tB:[0,-1,-.5,-4],auto:.35,rng:4,st:[(c-.5)*6,(c-.5)*3,-3*b,-4*b],thr:-24+8*d,ra:1.2+1.8*(1-d),at:.04,rl:.35,kn:10,cmix:.3+.5*(1-d),schp:80,drv:.05,smix:.3,wid:1+.8*a,mono:80,monoA:.5,lu:-16-4*d,ceil:-1,lrl:.15})},
+ {n:'RADIO',m:['FORCE','CLARTÉ','GRAVE','LIMITE'],f:(a,b,c,d)=>({tB:[1,-2,1,-4],auto:.55,rng:5,st:[(c-.5)*6,-2*b,(b-.5)*6,(b-.5)*3],thr:-16-8*a,ra:3+3*a,at:.008,rl:.1,kn:4,cmix:.8+.15*a,schp:100,drv:.2+.3*a,smix:.6,wid:1.1,mono:140,monoA:.9,lu:-11+4*d,ceil:-1,lrl:.05})}];
+const MSTR={st:null};
+function mstrParams(){const M=Object.assign(mstrDef(),S.kit.mstr||{}),P=MPRE[M.pre|0]||MPRE[0],o=P.f(clamp(M.m0),clamp(M.m1),clamp(M.m2),clamp(M.m3));o.on=M.on?1:0;o.ag=1;return o;}
+let mstSig='';
+function postMst(){if(!G||!G.mst)return;const o=mstrParams(),s=JSON.stringify(o);if(!O&&s===mstSig&&G===LIVE)return;if(G===LIVE)mstSig=s;G.mst.port.postMessage({y:'P',p:o});}
 
 /* ============================ BATTERIE : rendu et cache ============================ */
 const CACHE=new Map(),LAST=new Map(),PEND=new Set();let WK=null;
@@ -175,7 +248,7 @@ function getBuf(v,P,async){const id=ALG[P.algo].id,noisy=!['fold','wt','simple',
  if(async&&WK&&!O){const L=LAST.get(v);if(L){if(!PEND.has(key)){PEND.add(key);WK.postMessage({key,v,P,sr:SR});}return{b:L.b,r:Math.pow(2,((P.nt||0)-L.nt)/12)};}}
  return{b:putBuf(key,v,P.nt||0,DSP.render(P,SR),SR),r:1};}
 const VAR=[[0,0,0],[.6,.4,-.08],[-.5,-.3,.05],[.25,-.5,-.12]];
-function drumHit(v,t,vel,lk,nt=0){const kv=S.kit.v[v];
+function drumHit(v,t,vel,lk,nt=0){const kv=S.kit.v[v];if(S.kit.mb[v]&&ctx)hitB(v,Math.max(t,ctx.currentTime),vel,nt);
  if(kv.type!='drum'){const pl=playerOf(v);t=Math.max(t,ctx.currentTime);if(pl)pl.hit(v,t,vel,nt,API);emit({t,type:'hit',v});return;}
  const L=S.kit.lfo,P={algo:kv.algo,mode:kv.mode,nt,q:S.quant};
  for(const k of RK){let x=(lk&&lk[k]!=null)?lk[k]:kv.p[k];const di=DPN.indexOf(k);if(di>=0&&L.dest[v]==di+1)x+=lfoVal(t)*L.depth[v]*.5;P[k]=clamp(x);}
@@ -220,7 +293,7 @@ function setParam(i,k,v,t){const kv=S.kit.v[i];
  setByPath(kv.p,k,v);if(k=='mods')post(i,{y:'P',p:clone(kv.p)});else post(i,t!=null?{y:'p',k,v,t}:{y:'p',k,v});}
 function getParam(i,k){const kv=S.kit.v[i];if(k.startsWith('fx.'))return(kv.fx||FXDEF)[k.slice(3)];if(kv.type=='drum')return k in kv?kv[k]:kv.p[k];if(k.startsWith('mix.'))return kv.mix[k.slice(4)];if(k=='root')return kv.root;return getByPath(kv.p,k);}
 function pushParams(i){if(KIND[i]!='drum')post(i,{y:'P',p:clone(S.kit.v[i].p)});}
-function pushAllParams(){syncKinds();for(let i=4;i<NV;i++)pushParams(i);}
+function pushAllParams(){syncKinds();for(let i=4;i<NV;i++)pushParams(i);for(let i=0;i<NV;i++)syncNodeB(i);}
 // [modules] moteur de chaque piste : KIND (famille), NAMES (nom des pistes 5–8) et nœud du worklet suivent le son de la piste
 function syncKinds(){for(let i=0;i<NV;i++){const kv=S.kit.v[i];if(i>=4){KIND[i]=kv.type;NAMES[i]=TNAMES[kv.type]||(modOf(kv.type)&&(modOf(kv.type).court||modOf(kv.type).n))||kv.type.toUpperCase();}syncNode(i);}}
 function syncNode(i){if(!ctx||O||!LIVE||G!==LIVE||i<4)return;const kv=S.kit.v[i],wk=!playerOf(i),n=nodes[i];
@@ -452,11 +525,12 @@ function hasNotes(i){const T=S.pat.t[i];for(let k=0;k<T.len;k++)if(T.s[k].on)ret
 // TB.render(secondes, {pattern:true|false, fn:(api)=>{...}, sr}) → AudioBuffer. Aucun besoin d'interface.
 async function render(sec,opt={}){const sr=opt.sr||48000,c=new OfflineAudioContext(2,Math.ceil(sec*sr),sr);await loadWorklet(c);
  const prevG=G,prevPlaying=playing,saveT=trk.map(r=>({...r})),saveM={...master},saveL={...lfoSt};
- const g=buildGraph(c);use(g);O={ev:Array.from({length:NV},()=>[])};lfoSt.t=0;lfoSt.ph=0;
+ const g=buildGraph(c);use(g);O={ev:Array.from({length:NV},()=>[]),evB:Array.from({length:NV},()=>[])};lfoSt.t=0;lfoSt.ph=0;
  try{applyParams();
   if(opt.pattern){begin(.05);playing=1;sched(sec);playing=prevPlaying;}
   if(opt.fn)opt.fn({noteOn:(i,n,v,t)=>noteOn(i,n,v,t),noteOff:(i,n,t)=>noteOff(i,n,t),hit:(i,t,v=1,nt=0)=>drumHit(i,t,v,null,nt),setParam:(i,k,v,t)=>setParam(i,k,v,t),post:(i,m)=>post(i,m)});
   for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i)){const ev=O.ev[i].slice().sort((a,b)=>a.t-b.t);mkNode(i,ev);}
+  for(let i=0;i<NV;i++){const B=S.kit.mb[i];if(B&&B.type!='drum'){const ev=O.evB[i].slice().sort((a,b)=>a.t-b.t);mkNodeB(i,ev);}}
   O=null;const buf=await c.startRendering();return buf;}
  finally{O=null;if(prevG)use(prevG);else{G=null;ctx=null;}trk.forEach((r,i)=>Object.assign(r,saveT[i]));Object.assign(master,saveM);Object.assign(lfoSt,saveL);}}
 function wav(buf){const ch=buf.numberOfChannels,n=buf.length,sr=buf.sampleRate,b=new ArrayBuffer(44+n*ch*2),v=new DataView(b);let o=0;
@@ -498,6 +572,9 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  types:typesOf,setType:(i,t)=>act(()=>setType(i,t)),modules:MODS,
  setAutoHook:f=>{auHook=f;},setMuteHook:f=>{muHook=f;},
  metro:{set:o=>{if(o.mode!=null)METRO.mode=o.mode|0;if(o.vol!=null)METRO.vol=clamp(o.vol);},get:()=>({mode:METRO.mode,vol:METRO.vol}),rec:b=>{recFlag=b?1:0;},test:()=>click(ctx?ctx.currentTime+.02:0,true)},RK,FXDEF,
- pfx:{names:PFXN,set:pfxSet,kill:pfxKill,get on(){return PFX.on},get x(){return PFX.x}},preview,morphSet,hasNotes,base16:()=>base16(),
+ pfx:{names:PFXN,set:pfxSet,kill:pfxKill,get on(){return PFX.on},get x(){return PFX.x},get sends(){return S.kit.pfxs},send:(i,on)=>{S.kit.pfxs[i]=on?1:0;applyParams();emit({type:'pfxs',k:i});}},preview,morphSet,hasNotes,base16:()=>base16(),
+ morph:{x:i=>S.kit.mx[i]||0,set:setMorphX,b:i=>S.kit.mb[i]?clone(S.kit.mb[i]):null,has:i=>!!S.kit.mb[i],types:typesB,setB:(i,o)=>act(()=>setB(i,o)),clear:i=>act(()=>setB(i,null)),
+  swap:i=>act(()=>swapB(i)),rand:(i,t)=>act(()=>randB(i,t)),copy:(i,j)=>act(()=>copyB(i,j)),canSwap:i=>{const A=S.kit.v[i],B=S.kit.mb[i];return!!B&&(B.type===A.type||typesOf(i).some(x=>x.id===B.type))&&typesB().includes(A.type);}},
+ mastering:{presets:MPRE.map(p=>({n:p.n,m:p.m})),get state(){return MSTR.st},params:mstrParams,reset:()=>{if(G&&G.mst)G.mst.port.postMessage({y:'reset'});}},
  undo,redo,commit,save,load,toJSON,restoreLocal,midi,render,wav,stats,meter,scope,level,ctl,defaults:{kit:defKit,pat:demoPat},DSP};})();
 if(typeof self!=='undefined')self.TB=TB;
