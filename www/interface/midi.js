@@ -70,6 +70,8 @@ const MIDI = (() => {
       d.smc = isSmcDev(d.key); d.own.clear(); d.leds.clear();
     }
     const had = M.smcSeen; M.smcSeen = [...devs.values()].some((d) => d.smc && cfg(d.key).on);
+    if (!had && M.smcSeen && ST.smcProfile && (ST.ledMode || 'notes') === 'notes' && typeof UI !== 'undefined' && UI.toast)
+      setTimeout(() => UI.toast('SMC-MIXER BRANCHÉ · BOUGEZ CHAQUE FADER UNE FOIS : SON VOYANT CLIGNOTERA À CHAQUE NOTE DE LA PISTE'), 600);
     if (ST.autoSmc && had !== M.smcSeen) { ST.smc = M.smcSeen ? 'branche' : 'ecran'; CTRL.emit('state', 'smc'); }
     const nd = devs.size;
     M.status = 'MIDI actif · ' + (nd ? nd + ' appareil' + (nd > 1 ? 's' : '') : 'aucun appareil branché');
@@ -345,15 +347,24 @@ const MIDI = (() => {
   function devList() { return [...devs.values()].map((d) => { const smc = isSmcDev(d.key); return { key: d.key, name: d.name, smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length }; }); }
 
   // ---------- SMC-Mixer (protocole Mackie Control, mode DAW du boîtier) ----------
-  // faders : pitch bend canaux 1–8 (0 → 16256) · V-pots : CC 16–23 relatifs (1–63 = vers la droite, 65–127 = vers la gauche)
-  // boutons : R 0–7 · S 8–15 · M 16–23 · carré 24–31 · V-pot poussé 32–39 · capteurs des faders 104–112 · molette CC 60 → tempo
+  // Table vérifiée sur deux relevés faits avec le boîtier (MIDI learn « M-Wave SMC-Mixer Broadcast Mapping » et
+  // le mapping officiel de Mixxx 2.5.1, MVave-SMC-Mixer) :
+  //   faders        : pitch bend canaux 1–8 (E0–E7), 0 → 16256 (l'octet bas vaut toujours 0)
+  //   molettes      : CC 16–23 (0x10–0x17), relatives : 1 = un cran à droite, 65 (0x41) = un cran à gauche, sans accélération
+  //   boutons       : R 0–7 · S 8–15 · M 16–23 · ■ 24–31 (note-on 127 à l'appui, note-off 0x80 au relâché)
+  //   bas           : ⏪ 91 · ⏩ 92 · ⏸ 93 · ⏵ 94 · ⏺ 95 · « 46 · » 47 · ▲ 96 · ▼ 97 · ◀ 98 · ▶ 99
+  //   voyants       : note-on 127 / note-on 0 (le SMC ignore les note-off) ; « » ◀ ▶ ▲ ▼ s'allument seuls
+  //   voyant de tranche (au-dessus du fader) : il CLIGNOTE tant que la valeur renvoyée par le logiciel (pitch bend)
+  //                   n'est pas la position du fader ; le micrologiciel ne sait pas encore l'allumer fixe.
+  //   le SMC n'a ni couronnes de LED autour des molettes ni vu-mètres : on ne leur envoie rien.
+  // Tolérés au cas où (autres boîtiers Mackie) : V-pot poussé 32–39 · capteurs des faders 104–112 · molette CC 60 → tempo
   function smc(d, ev, page) {
     const nav = navOf(d);
     if (ev.type === 'pb') {
       const n = ev.ch - 1; if (n < 0 || n > 7) return false;
       const t = performance.now();
       if (t - d.fsT[n] < 80 && ev.raw === d.fsV[n]) return true;   // écho de ce qu'on vient d'envoyer au voyant du fader : ignoré
-      d.fpos[n] = ev.raw; d.fT[n] = t; d.leds.delete('f' + n);
+      d.fpos[n] = ev.raw; d.fT[n] = t;
       apply(SMC.fader[n], ev, PAGES.faderId(page, n)); return true;
     }
     if (ev.type === 'cc') {
@@ -397,25 +408,34 @@ const MIDI = (() => {
     W.set(nav.mode, PAGES.navLed(page, 'mode', d.key)); W.set(nav.ff, PAGES.navLed(page, 'ff', d.key));
     return W;
   }
-  function ringOf(page, n) { const r = PAGES.ring(page, n); return r == null ? 0 : 1 + Math.round(r * 10); }
-  // Voyant de chaque tranche, à côté du fader : le SMC le fait clignoter quand son fader n'est pas à la valeur que le logiciel lui renvoie
-  // (pitch bend, comme pour des faders motorisés). TAMBOUR·5 s'en sert ainsi :
-  //   'notes'   : à chaque note de la piste, on renvoie une valeur à l'opposé du fader (le voyant s'allume), puis la vraie position
-  //   'reprise' : on renvoie la valeur réglée (le voyant clignote tant que le fader n'a pas rejoint la valeur : reprise douce)
-  //   'carre'   : le voyant du carré ■ de la piste clignote à chaque note ; 'eteint' : rien
-  // La position d'un fader n'est connue qu'une fois qu'il a bougé ; avant, on prend la valeur réglée.
+  // Voyant de chaque tranche (au-dessus du fader). Le SMC le fait clignoter tant que la dernière valeur reçue (pitch bend)
+  // n'est pas la position de son fader. TAMBOUR·5 renvoie donc la position exacte du fader dès qu'il bouge (voyant éteint,
+  // comme le ferait un logiciel de MAO), et pour faire clignoter le voyant à chaque note de la piste il envoie un court
+  // instant une valeur à l'opposé, puis de nouveau la position exacte.
+  //   'notes'   : un éclat à chaque note de la piste (il faut que la position du fader soit connue : il a bougé au moins une fois)
+  //   'reprise' : on renvoie la valeur réglée : le voyant clignote tant que le fader ne l'a pas rejointe (reprise douce)
+  //   'carre'   : c'est le voyant du carré ■ de la piste qui s'allume à chaque note ; 'eteint' : rien
+  // Une position inconnue n'est jamais devinée : envoyer une valeur au hasard ferait clignoter le voyant sans fin.
+  const FTOP = 16256;
+  const holdOf = () => { const v = +ST.ledHold; return v >= 40 && v <= 600 ? v : 150; };
+  function sendFader(d, n, raw, now) { d.fsV[n] = raw; d.fsT[n] = now; d.fsent[n] = true; d.leds.set('f' + n, raw); send(d, [0xE0 | n, raw & 127, raw >> 7]); }
+  function faderWant(d, page, n, now, mode) {
+    const pos = d.fpos[n];
+    if (mode === 'reprise') {
+      if (now - d.fT[n] < 300) return null;   // fader en mouvement : on ne le contrarie pas
+      return Math.round(CTRL.get01(PAGES.faderId(page, n)) * 127) << 7;
+    }
+    if (pos == null) return null;
+    if (mode === 'notes' && now - d.fT[n] > 120 && now - ST.flash[n] < holdOf()) return pos >= 8128 ? 0 : FTOP;   // éclat de note
+    return pos;
+  }
   function faderSync(d, page, now) {
     const mode = ST.ledMode || 'notes';
     for (let n = 0; n < 8; n++) {
-      if (now - d.fT[n] < 300) continue;   // fader en mouvement : on ne le contrarie pas
-      const fid = PAGES.faderId(page, n), set = Math.round(CTRL.get01(fid) * 127), pos = d.fpos[n] != null ? d.fpos[n] >> 7 : set;
-      let v = null;
-      if (mode === 'notes') v = now - ST.flash[n] < LIT ? (pos >= 64 ? 0 : 127) : pos;
-      else if (mode === 'reprise') v = set;
-      else if (d.fsent[n]) v = pos;   // on ne remet en accord que ce qu'on avait décalé
-      if (v == null) continue;
-      const k = 'f' + n; if (d.leds.get(k) === v) continue;
-      d.leds.set(k, v); d.fsV[n] = v << 7; d.fsT[n] = now; d.fsent[n] = true; send(d, [0xE0 | n, 0, v]);
+      const v = faderWant(d, page, n, now, mode);
+      if (v == null || d.leds.get('f' + n) === v) continue;
+      if (now - d.fT[n] < 300 && now - d.fsT[n] < 30) continue;   // pendant un geste : un écho toutes les 30 ms suffit
+      sendFader(d, n, v, now);
     }
   }
   function syncLeds() {
@@ -424,16 +444,9 @@ const MIDI = (() => {
     for (const d of devs.values()) {
       if (!d.smc || !cfg(d.key).on || !d.outs.length) continue;
       if (!ST.smcProfile) { if (d.leds.size) ledsOffDev(d); continue; }
-      if (now - d.ledT > 3000) { d.ledT = now; for (const k of [...d.leds.keys()]) if (typeof k === 'number' || k[0] === 'r') d.leds.delete(k); }
+      if (now - d.ledT > 3000) { d.ledT = now; for (const k of [...d.leds.keys()]) if (typeof k === 'number') d.leds.delete(k); }
       for (const [note, on] of ledWant(d)) { if (note == null) continue; const v = on ? 127 : 0; if (d.leds.get(note) === v) continue; d.leds.set(note, v); send(d, [0x90, note, v]); }
-      const page = pageOf(d);
-      for (let n = 0; n < 8; n++) { const v = ringOf(page, n), k = 'r' + n; if (d.leds.get(k) === v) continue; d.leds.set(k, v); send(d, [0xB0, 48 + n, v]); }
-      faderSync(d, page, now);
-      // vu-mètre Mackie (pression de canal) en plus, pour les boîtiers qui en ont un : il retombe seul, on le renvoie toutes les 250 ms
-      if ((ST.ledMode || 'notes') === 'notes') {
-        const fresh = now - d.meterT > 250; if (fresh) d.meterT = now;
-        for (let n = 0; n < 8; n++) { const v = now - ST.flash[n] < LIT ? 12 : 0, k = 'm' + n; if (d.leds.get(k) === v && !(fresh && v > 0)) continue; d.leds.set(k, v); send(d, [0xD0, (n << 4) | v]); }
-      }
+      faderSync(d, pageOf(d), now);
     }
   }
   function reassert(d, n) {
@@ -444,21 +457,22 @@ const MIDI = (() => {
     }, 25);
   }
   function ledsOffDev(d) {
-    for (let n = 0; n < 40; n++) send(d, [0x90, n, 0]);
+    const now = performance.now();
+    for (let n = 0; n < 32; n++) send(d, [0x90, n, 0]);
     for (const n of [91, 92, 93, 94, 95]) send(d, [0x90, n, 0]);
-    for (let n = 0; n < 8; n++) { send(d, [0xB0, 48 + n, 0]); send(d, [0xD0, n << 4]); }
+    for (let n = 0; n < 8; n++) if (d.fpos[n] != null && d.fsent[n]) sendFader(d, n, d.fpos[n], now);   // le voyant s'arrête de clignoter
     d.leds.clear();
   }
   function ledsOff() { for (const d of devs.values()) if (d.smc) ledsOffDev(d); }
-  // essai du voyant de piste : quatre façons de l'allumer, l'une après l'autre (step −1 = tout remettre)
-  const TESTS = ['VOYANT DU FADER (RENVOI DE POSITION)', 'VU-MÈTRE MACKIE', 'NOTES 32–39', 'NOTES 104–111'];
-  function testMeter(step) {
-    const ways = [
-      (d, on) => { for (let n = 0; n < 8; n++) { const pos = d.fpos[n] != null ? d.fpos[n] >> 7 : Math.round(CTRL.get01('lvl:' + n) * 127), v = on ? (pos >= 64 ? 0 : 127) : pos; d.fsV[n] = v << 7; d.fsT[n] = performance.now(); d.fsent[n] = true; send(d, [0xE0 | n, 0, v]); } },
-      (d, on) => { for (let n = 0; n < 8; n++) send(d, [0xD0, (n << 4) | (on ? 12 : 0)]); },
-      (d, on) => { for (let n = 0; n < 8; n++) send(d, [0x90, 32 + n, on ? 127 : 0]); },
-      (d, on) => { for (let n = 0; n < 8; n++) send(d, [0x90, 104 + n, on ? 127 : 0]); }];
-    for (const d of devs.values()) { if (!d.smc || !d.outs.length) continue; ways.forEach((f, k) => f(d, k === step)); d.leds.clear(); d.ledT = performance.now() + 2000; }
+  // essai du voyant de tranche : une chenille 1 → 8 (deux tours) ; renvoie les faders dont la position n'est pas encore connue
+  function unknownFaders() {
+    const u = new Set();
+    for (const d of devs.values()) if (d.smc && d.outs.length && cfg(d.key).on) for (let n = 0; n < 8; n++) if (d.fpos[n] == null) u.add(n + 1);
+    return [...u].sort((a, b) => a - b);
+  }
+  function testMeter() {
+    for (let k = 0; k < 16; k++) setTimeout(() => { ST.flash[k % 8] = performance.now(); }, k * Math.max(220, holdOf() + 80));
+    return unknownFaders();
   }
   // apprentissage des boutons du bas : on appuie sur chaque bouton dans l'ordre proposé
   function navLearnStart(key) { M.navLearn = { key, k: 0 }; CTRL.emit('learn'); }
@@ -494,11 +508,11 @@ const MIDI = (() => {
     get status() { return M.status; }, get ok() { return M.ok; }, get ins() { return M.ins; }, get outs() { return M.outs; }, get maps() { return M.maps; },
     get learning() { return M.learn; }, get mon() { return M.mon; }, get monRev() { return M.monRev; }, get clock() { return M.clock; }, get smcSeen() { return M.smcSeen; },
     enable, bind, route, retarget, panic, learnStart, learnCancel, forget, mapsFor, sigText, uncatch, ghost, keyOf, syncLeds, ledsOff, active,
-    cfg, isSmcDev, roleOf, pageOf, testMeter, TESTS, navLearnStart, navLearnSkip, get navLearn() { return M.navLearn; }, NAVNAMES, NAVLBL, NAVDEF, get devices() { return devList(); },
+    cfg, isSmcDev, roleOf, pageOf, testMeter, unknownFaders, navLearnStart, navLearnSkip, get navLearn() { return M.navLearn; }, NAVNAMES, NAVLBL, NAVDEF, get devices() { return devList(); },
     zoneLearnStart() { M.zoneLearn = true; },
     exportMaps, importMaps, resetMaps() { M.maps = defaults(); CTRL.emit('learn'); CTRL.saveSoon(); },
     removeMap(m) { M.maps = M.maps.filter((x) => x !== m); CTRL.emit('learn'); CTRL.saveSoon(); },
     isSmcName, setSmcName(name, on) { ST.smcNames = Object.assign({}, ST.smcNames, { [name]: on }); bind(); CTRL.saveSoon(); },
-    test: { onMsg, owner, src, devs, ledWant, dev, ringOf } // pour les essais automatiques
+    test: { onMsg, owner, src, devs, ledWant, dev, faderWant } // pour les essais automatiques
   };
 })();

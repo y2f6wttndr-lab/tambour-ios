@@ -99,19 +99,20 @@ const REG = (() => {
         if (MIDI.monRev !== mr) { mr = MIDI.monRev; mon.textContent = MIDI.mon.slice(-11).map((m) => String(m.pk).slice(0, 18).padEnd(18) + '  CH' + String(m.ch).padEnd(3) + m.t).join('\n') || '(rien reçu)'; }
         const now = performance.now(); if (now - lastT > 500) { clockOn = MIDI.clock !== lastClock; lastClock = MIDI.clock; lastT = now; clk.textContent = clockOn ? 'HORLOGE MIDI REÇUE' : 'PAS D’HORLOGE MIDI'; }
       });
-      // essai du voyant de piste : les quatre façons, l'une après l'autre
-      let tstep = -1, tt = 0;
+      // essai du voyant de tranche : chenille 1 → 8
       const test = btn('ESSAYER', () => {
-        clearTimeout(tt); tstep = 0;
-        const go = () => { MIDI.testMeter(tstep); toast('VOYANT DE PISTE · ESSAI ' + (tstep + 1) + ' / ' + MIDI.TESTS.length + ' · ' + MIDI.TESTS[tstep]); tstep++; if (tstep < MIDI.TESTS.length) tt = setTimeout(go, 2000); else tt = setTimeout(() => { MIDI.testMeter(-1); toast('ESSAI TERMINÉ'); }, 2000); };
-        go();
+        const u = MIDI.testMeter();
+        toast(u.length === 8 ? 'BOUGEZ D’ABORD LES FADERS DU SMC (LEUR POSITION N’EST PAS ENCORE CONNUE)'
+          : u.length ? 'VOYANTS 1 → 8 · FADERS ' + u.join(', ') + ' : BOUGEZ-LES UNE FOIS POUR ACTIVER LEUR VOYANT' : 'VOYANTS 1 → 8');
       });
+      const hold = stepper(() => Math.round((+ST.ledHold >= 40 ? +ST.ledHold : 150) / 10), (v) => { ST.ledHold = v * 10; CTRL.saveSoon(); }, (v) => v * 10 + ' MS', 6, 40);   // par pas de 10 ms
       const W = [
         line('ÉTAT', status, btn(MIDI.ok ? 'RELIRE LES PORTS' : 'ACTIVER LE MIDI', () => { localStorage.setItem('tambour5.midi', 'oui'); MIDI.enable().then(() => { rev = -1; }); })),
         h('div', { class: 'rl col' }, h('span', { class: 'rk' }, 'APPAREILS'), ins),
         h('p', { class: 'rpara' }, 'SMC-Mixer en mode DAW : branchez-le et passez de page en page (onglets du haut, ou ⏪ puis un carré ■1–■8 sur le SMC, « » = page précédente / suivante). Ce que fait chaque bouton dans chaque page : section PAGES DU SMC. Pour vos propres affectations : MES AFFECTATIONS (mode apprentissage).'),
         line('VOYANT DE PISTE', seg([{ n: 'À CHAQUE NOTE', v: 'notes' }, { n: 'CARRÉ ■ À CHAQUE NOTE', v: 'carre' }, { n: 'REPRISE DU FADER', v: 'reprise' }, { n: 'ÉTEINT', v: 'eteint' }], ST.ledMode || 'notes', (v) => { ST.ledMode = v; CTRL.saveSoon(); }), test),
-        h('p', { class: 'rpara' }, 'Le voyant à côté de chaque fader du SMC clignote quand le fader n’est pas à la valeur que le logiciel lui renvoie. À CHAQUE NOTE s’en sert pour l’allumer quand la piste joue (si un voyant clignote sans arrêt, bougez une fois son fader : sa position est alors connue). CARRÉ ■ : c’est le voyant blanc du carré qui clignote à chaque note. REPRISE : le voyant clignote tant que le fader n’a pas rejoint la valeur (après un changement de page). ESSAYER allume le voyant de quatre façons, deux secondes chacune.'),
+        line('DURÉE DE L’ÉCLAT', hold, h('span', { class: 'rnote' }, 'allongez si le voyant rate des notes, raccourcissez si les notes rapides se fondent')),
+        h('p', { class: 'rpara' }, 'Le voyant au-dessus de chaque fader du SMC clignote quand le fader n’est pas à la valeur que le logiciel lui renvoie (le SMC ne sait pas encore l’allumer fixe). À CHAQUE NOTE : TAMBOUR·5 renvoie la position exacte de chaque fader (voyant éteint) et le fait clignoter un court instant à chaque note de la piste ; bougez une fois chaque fader après avoir branché le SMC, pour que sa position soit connue. CARRÉ ■ : c’est le voyant du carré de la piste qui s’allume à chaque note. REPRISE : le voyant clignote tant que le fader n’a pas rejoint la valeur (après un changement de page). ESSAYER fait passer un éclat de la tranche 1 à la tranche 8.'),
         line('', btn(adv ? 'MASQUER LES RÉGLAGES AVANCÉS ▴' : 'RÉGLAGES AVANCÉS ▾', () => { adv = !adv; open('midi'); }))
       ];
       if (!adv) return W;

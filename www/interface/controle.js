@@ -14,7 +14,7 @@
 const ST = {
   tab: 'pistes', sel: 5, smc: 'ecran', page: 0, fxMode: false, seqPage: 0,
   userMute: [0, 0, 0, 0, 0, 0, 0, 0], solo: [0, 0, 0, 0, 0, 0, 0, 0], arm: [0, 0, 0, 0, 0, 0, 0, 0],
-  rec: 0, recHold: 0, shift: 0, layer: 'mix', fxView: 'bars', fxEng: 0, barBas: true, stepWin: 0, stepLast: -1, pfxPage: 0, pfxHold: false, ctrls: {}, ledMode: 'notes', stepRow: 0, metro: { mode: 0, vol: 0.6, pref: 1 },
+  rec: 0, recHold: 0, shift: 0, layer: 'mix', fxView: 'bars', fxEng: 0, barBas: true, stepWin: 0, stepLast: -1, pfxPage: 0, pfxHold: false, ctrls: {}, ledMode: 'notes', ledHold: 150, stepRow: 0, metro: { mode: 0, vol: 0.6, pref: 1 },
   mpage: 'mix', stepEnc: 0, mixBank: 0, learnMode: false, tips: false,
   kbZone: 1, auTool: 0, auView: [0, 0, 0, 0, 0, 0, 0, 0], auLane: [null, null, null, null, null, null, null, null],
   styles: [], chars: [], smcNames: {}, light: false, autoSmc: true, smcProfile: true, smcSwap: false, clockIn: false,
@@ -279,7 +279,7 @@ const CTRL = (() => {
   function saveUI() {
     try {
       const o = { sel: ST.sel, smc: ST.smc, smcNames: ST.smcNames, styles: ST.styles, chars: ST.chars, light: ST.light, autoSmc: ST.autoSmc, smcProfile: ST.smcProfile, smcSwap: ST.smcSwap,
-        clockIn: ST.clockIn, userMute: ST.userMute, kbZone: ST.kbZone, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, pfxPage: ST.pfxPage, metro: ST.metro,
+        clockIn: ST.clockIn, userMute: ST.userMute, kbZone: ST.kbZone, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro,
         mpage: ST.mpage, mixBank: ST.mixBank, stepEnc: ST.stepEnc, tips: ST.tips, barBas: ST.barBas, fxView: ST.fxView, fxEng: ST.fxEng,
         maps: typeof MIDI !== 'undefined' ? MIDI.exportMaps() : [] };
       localStorage.setItem(KEY, JSON.stringify(o));
@@ -288,7 +288,7 @@ const CTRL = (() => {
   function loadUI() {
     try {
       const s = localStorage.getItem(KEY); if (!s) return false; const o = JSON.parse(s);
-      for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'clockIn', 'userMute', 'kbZone', 'auView', 'ctrls', 'ledMode', 'pfxPage', 'metro', 'mpage', 'mixBank', 'stepEnc', 'tips', 'barBas', 'fxView', 'fxEng']) if (o[k] != null) ST[k] = o[k];
+      for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'clockIn', 'userMute', 'kbZone', 'auView', 'ctrls', 'ledMode', 'ledHold', 'pfxPage', 'metro', 'mpage', 'mixBank', 'stepEnc', 'tips', 'barBas', 'fxView', 'fxEng']) if (o[k] != null) ST[k] = o[k];
       if (ST.metro) TB.metro.set(ST.metro);
       if (!['notes', 'carre', 'reprise', 'eteint'].includes(ST.ledMode)) ST.ledMode = 'notes';
       if (o.maps && typeof MIDI !== 'undefined') MIDI.importMaps(o.maps);
