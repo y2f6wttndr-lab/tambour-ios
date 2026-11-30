@@ -661,3 +661,13 @@ body.barre-bas #learn { top: auto; bottom: 14px; }
 .fxk.fxm { width: 64px; gap: 0; }
 .fxk.fxm .fxk-l { font-size: 10px; }
 .fxk.fxm .fxk-v { font-size: 11px; }
+
+/* ===== 8 PISTES · écran d'édition : une seule image (le son, la forme d'onde en direct, l'enveloppe à poignées) et la grille 8×8 du motif ===== */
+.ed-img { position: relative; height: 216px; flex: none; }
+.ed-img canvas.scope, .ed-img canvas.env { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+.ed-img canvas.scope { border: 1px solid rgba(238,176,81,.5); box-sizing: border-box; }
+.ed-img canvas.env { border: 0; }
+.ed-envt { position: absolute; right: 8px; top: 8px; pointer-events: none; }
+.ed-grid { width: 216px; flex: none; display: flex; flex-direction: column; gap: 6px; }
+.ed-gh { height: 20px; display: flex; justify-content: space-between; align-items: center; }
+canvas.pat { display: block; width: 216px; height: 216px; }

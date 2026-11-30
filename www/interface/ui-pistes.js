@@ -6,6 +6,8 @@ const PISTES = (() => {
   const { h, img, key, press, drag, menu, pop, pbtn, seg, toast, clamp, COL } = UI;
   const D = Math.PI / 180;
   const AMB = '#FFB13D';
+  // effets globaux : ST.fxMode vaut true (bouton GLOBAL, page FX GLOB.) — avant, l'écran attendait 1 et ses molettes restaient vides
+  const GLOB = () => !!ST.fxMode && ST.fxMode !== 2;
   let E = null; // écran d'édition
   const S = []; // tranches
 
@@ -18,7 +20,7 @@ const PISTES = (() => {
   }
   function amberKnob(k) {
     const NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 46 46'); svg.setAttribute('width', '44'); svg.setAttribute('height', '44'); svg.setAttribute('class', 'ak-svg');
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 46 46'); svg.setAttribute('width', '58'); svg.setAttribute('height', '58'); svg.setAttribute('class', 'ak-svg');
     const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const x in a) e.setAttribute(x, a[x]); svg.append(e); return e; };
     mk('circle', { cx: 23, cy: 23, r: 17, fill: 'none', stroke: 'rgba(255,177,61,.22)', 'stroke-width': 3 });
     const arc = mk('path', { fill: 'none', stroke: AMB, 'stroke-width': 3, 'stroke-linecap': 'round' });
@@ -51,15 +53,20 @@ const PISTES = (() => {
     const pageL = h('button', { class: 'chip-a', 'aria-label': 'Page précédente' }, '◀'), pageR = h('button', { class: 'chip-a', 'aria-label': 'Page suivante' }, '▶');
     const pageT = h('span', { class: 'lcdt' }, 'PAGE 1 / 3');
     const fx = h('button', { class: 'chip', 'aria-label': 'Effets globaux (delay, réverb, master)' }, 'GLOBAL'), tfx = h('button', { class: 'chip', 'aria-label': 'Effets de la piste' }, 'FX');
-    const scope = h('canvas', { class: 'scope', width: 964, height: 440 });
-    const envT = h('span', { class: 'chip' }, 'ENVELOPPE');
-    const env = h('canvas', { class: 'env', width: 380, height: 440 });
+    // une seule image : le son (calque du fond) et, par-dessus, la courbe de la page et ses poignées (calque du haut, transparent)
+    const scope = h('canvas', { class: 'scope', width: 832, height: 432 });
+    const envT = h('span', { class: 'chip ed-envt' }, 'ENVELOPPE');
+    const env = h('canvas', { class: 'env', width: 832, height: 432 });
+    // grille 8×8 : les 64 pas de la piste choisie
+    const pat = h('canvas', { class: 'pat', width: 432, height: 432 });
+    const patT = h('span', { class: 'chip' }, 'MOTIF'), patL = h('span', { class: 'lcdt' }, '16 PAS');
     const knobs = [...Array(8)].map((_, k) => amberKnob(k));
-    const left = h('div', { class: 'ed-left' }, h('div', { class: 'ed-head' }, chip, h('div', { class: 'ed-pages' }, tfx, fx, pageL, pageT, pageR)), scope);
-    const mid = h('div', { class: 'ed-env' }, envT, env);
+    const left = h('div', { class: 'ed-left' }, h('div', { class: 'ed-head' }, chip, h('div', { class: 'ed-pages' }, tfx, fx, pageL, pageT, pageR)), h('div', { class: 'ed-img' }, scope, env, envT));
+    const mid = h('div', { class: 'ed-grid' }, h('div', { class: 'ed-gh' }, patT, patL), pat);
     const grid = h('div', { class: 'ed-knobs' }, knobs);
     const inner = h('div', { class: 'ed-inner' }, left, mid, grid);
-    const el = h('div', { class: 'edit' }, inner, img('glass.webp', '', 'ed-glass'), img('bezel.webp', '', 'ed-bezel'));
+    // vitre et lunette du tube : un rendu 3D posé par-dessus la dalle (il ne bloque aucun geste)
+    const el = h('div', { class: 'edit' }, inner, img('3d/ecran-crt.webp', '', 'ed-glass'), img('bezel.webp', '', 'ed-bezel'));
     press(chip, { tap: () => sounds(chip, ST.sel), long: () => sounds(chip, ST.sel) });
     press(pageL, { tap: () => CTRL.fire('page:-1'), long: () => menu(pageL, 'page:-1') });
     press(pageR, { tap: () => CTRL.fire('page:+1'), long: () => menu(pageR, 'page:+1') });
@@ -72,12 +79,12 @@ const PISTES = (() => {
       const i = ST.sel, pgs = ST.fxMode === 2 ? PARAMS.trackFxPages(i) : ST.fxMode ? PARAMS.FXPAGES : PARAMS.pages(i); ST.page = Math.min(ST.page, pgs.length - 1);
       const pg = pgs[ST.page];
       chip.textContent = ST.fxMode === 2 ? 'FX · T' + (i + 1) + ' ' + TB.NAMES[i] : ST.fxMode ? 'EFFETS GLOBAUX' : 'T' + (i + 1) + ' ' + TB.NAMES[i];
-      fx.classList.toggle('solid', ST.fxMode === 1); tfx.classList.toggle('solid', ST.fxMode === 2);
+      fx.classList.toggle('solid', GLOB()); tfx.classList.toggle('solid', ST.fxMode === 2);
       pageT.textContent = (ST.page + 1) + '/' + pgs.length + ' ' + pg.n.replace(/^EFFETS PISTE · /, '');
       knobs.forEach((c, k) => {
         const key = pg.k[k];
         if (!key) { c.setMeta(null, ''); return; }
-        const id = ST.fxMode === 1 ? 'fx:' + key : 'p:' + i + ':' + key, m = CTRL.meta(id);
+        const id = GLOB() ? 'fx:' + key : 'p:' + i + ':' + key, m = CTRL.meta(id);
         c.setMeta(m ? id : null, m ? m.lbl : '');
       });
       envSig = '';
@@ -86,7 +93,7 @@ const PISTES = (() => {
     // recalculé dès qu'un réglage bouge, avec un fondu de l'ancien au nouveau ; le son en cours de lecture passe par-dessus ;
     // le réglage qu'on vient de toucher s'affiche en grand. En EFFETS GLOBAUX : le niveau de sortie.
     const PW = 420, PD = 320;
-    const P = { env: new Float32Array(PW), envT: new Float32Array(PW), det: new Float32Array(PD), detT: new Float32Array(PD), sig: '', busy: false, want: true, last: 0, dur: 0.7, ok: true, note: '' };
+    const P = { env: new Float32Array(PW), envT: new Float32Array(PW), det: new Float32Array(PD), detT: new Float32Array(PD), sig: '', busy: false, want: true, last: 0, dur: 0.7, ok: true, note: '', cost: 0 };
     const portraitSig = () => { const kv = TB.S.kit.v[ST.sel]; return ST.sel + '|' + kv.type + '|' + kv.algo + '|' + kv.mode + '|' + kv.filt + '|' + kv.root + '|' + JSON.stringify(kv.p); };
     function analyse(d, sr, kv) {
       let pk = 1e-6, end = d.length;
@@ -107,9 +114,10 @@ const PISTES = (() => {
     }
     async function renderPortrait() {
       P.busy = true; P.want = false; P.last = performance.now(); const i = ST.sel, kv = TB.S.kit.v[i];
+      const t0 = performance.now();
       try { const r = await TB.preview(i, { sr: TB.KIND[i] === 'drum' ? 12000 : 11025, sec: 0.7 }); if (i === ST.sel) { analyse(r.d, r.sr, kv); P.dirty = true; } }
       catch (e) { P.ok = false; console.warn('portrait du son indisponible', e); }
-      finally { P.busy = false; }
+      finally { P.busy = false; P.cost = performance.now() - t0; }
     }
     // trait lumineux sans flou (le flou des canevas coûtait la moitié du temps de l'écran)
     function glow(c, w) { c.save(); c.globalAlpha = 0.22; c.lineWidth = w * 3; c.stroke(); c.restore(); c.lineWidth = w; c.stroke(); }
@@ -128,34 +136,35 @@ const PISTES = (() => {
     // calque du portrait : redessiné seulement quand il change
     const pc = document.createElement('canvas'); pc.width = scope.width; pc.height = scope.height; const px = pc.getContext('2d');
     function drawPortraitLayer() {
-      const W = pc.width, H = pc.height, c = px, xE = W * 0.6, mid = H / 2, x2 = W * 0.63, w2 = W - x2 - 6;
+      const W = pc.width, H = pc.height, c = px, mid = H / 2, x0 = 8, xE = W - 8, sx = (xE - x0) / (PW - 1);
       c.clearRect(0, 0, W, H);
       c.strokeStyle = 'rgba(255,177,61,.12)'; c.lineWidth = 2; c.beginPath();
-      for (let k = 1; k < 8; k++) { const x = xE * k / 8; c.moveTo(x, 8); c.lineTo(x, H - 8); } c.moveTo(0, mid); c.lineTo(xE, mid); c.moveTo(x2, mid); c.lineTo(W, mid); c.stroke();
-      c.strokeStyle = 'rgba(255,177,61,.35)'; c.beginPath(); c.moveTo(xE + (x2 - xE) / 2, 10); c.lineTo(xE + (x2 - xE) / 2, H - 10); c.stroke();
-      c.beginPath(); c.moveTo(0, mid);
-      for (let k = 0; k < PW; k++) c.lineTo(k * xE / (PW - 1), mid - P.env[k] * mid * 0.9);
-      for (let k = PW - 1; k >= 0; k--) c.lineTo(k * xE / (PW - 1), mid + P.env[k] * mid * 0.9);
-      c.closePath(); c.fillStyle = 'rgba(255,177,61,.26)'; c.fill();
-      c.strokeStyle = AMB; c.beginPath(); for (let k = 0; k < PW; k++) { const y = mid - P.env[k] * mid * 0.9, x = k * xE / (PW - 1); k ? c.lineTo(x, y) : c.moveTo(x, y); } glow(c, 3);
-      c.beginPath(); for (let k = 0; k < PD; k++) { const x = x2 + k * w2 / (PD - 1), y = mid - P.det[k] * mid * 0.82; k ? c.lineTo(x, y) : c.moveTo(x, y); } glow(c, 3.4);
+      for (let k = 1; k < 10; k++) { const x = x0 + (xE - x0) * k / 10; c.moveTo(x, 8); c.lineTo(x, H - 8); } c.moveTo(x0, mid); c.lineTo(xE, mid); c.stroke();
+      c.beginPath(); c.moveTo(x0, mid);
+      for (let k = 0; k < PW; k++) c.lineTo(x0 + k * sx, mid - P.env[k] * mid * 0.9);
+      for (let k = PW - 1; k >= 0; k--) c.lineTo(x0 + k * sx, mid + P.env[k] * mid * 0.9);
+      // planche GA-1 : l'enveloppe du son en trait ambre foncé (#C07D16), un voile très léger dessous
+      c.closePath(); c.fillStyle = 'rgba(192,125,22,.12)'; c.fill();
+      c.strokeStyle = 'rgba(192,125,22,.85)'; c.beginPath(); for (let k = 0; k < PW; k++) { const y = mid - P.env[k] * mid * 0.9, x = x0 + k * sx; k ? c.lineTo(x, y) : c.moveTo(x, y); } glow(c, 2.2);
       c.font = '20px "Share Tech Mono", monospace'; c.fillStyle = 'rgba(255,190,110,.75)';
-      c.fillText(P.dur < 1 ? Math.round(P.dur * 1000) + ' ms' : P.dur.toFixed(2).replace('.', ',') + ' s', 10, H - 12);
-      if (P.note) c.fillText(P.note, x2 + 4, H - 12);
+      c.fillText(P.dur < 1 ? Math.round(P.dur * 1000) + ' ms' : P.dur.toFixed(2).replace('.', ',') + ' s', 12, H - 12);
+      if (P.note) { c.textAlign = 'right'; c.fillText(P.note, W - 34, H - 12); c.textAlign = 'left'; }
     }
     let seenT = -1, seenSel = -1, seenRev = -1, chgT = 0, liveWas = false, ovWas = false, busyWas = false;
     function drawScope(now) {
       const W = scope.width, H = scope.height, c = sx;
-      if (ST.fxMode === 1 || !P.ok) { drawLevel(); overlay(now); P.dirty = true; return; }
+      if (GLOB() || !P.ok) { drawLevel(); overlay(now); P.dirty = true; return; }
       // nouveau portrait seulement quand l'utilisateur change le son (pas pendant la lecture des automations)
       const L = ST.lastTouch, lt = L ? L.t : 0;
       if (lt !== seenT || ST.sel !== seenSel || UI.kitRev !== seenRev) {
         seenT = lt; seenRev = UI.kitRev; if (ST.sel !== seenSel) { seenSel = ST.sel; P.sig = ''; }
         const s = portraitSig(); if (s !== P.sig) { P.sig = s; P.want = true; chgT = now; }
       }
-      const drum = TB.KIND[ST.sel] === 'drum';
-      // batterie : au plus 14 fois par seconde ; synthé : dès que la main s'arrête (150 ms) ou toutes les 0,5 s pendant le geste
-      if (P.want && !P.busy && (drum ? now - P.last > 70 : (now - chgT > 150 || now - P.last > 500))) renderPortrait();
+      const drum = TB.KIND[ST.sel] === 'drum', playing = !!(TB.ctx && TB.playing);
+      // [stabilité] l'aperçu est rendu hors de l'écran (Worker) et rythmé selon ce qu'il coûte : à l'arrêt, il suit le geste aussi vite
+      // que l'appareil le permet ; pendant la lecture, il laisse la priorité au son (au plus 1/7 d'un cœur) et la forme d'onde en direct suit le geste
+      const gap = playing ? Math.max(drum ? 150 : 400, P.cost * (drum ? 4 : 6)) : Math.max(drum ? 50 : 80, P.cost * 1.5);
+      if (P.want && !P.busy && (now - P.last > gap || (now - chgT > 250 && now - P.last > P.cost * 2))) renderPortrait();
       let mv = 0; for (let k = 0; k < PW; k++) { const d = P.envT[k] - P.env[k]; P.env[k] += d * 0.28; mv += Math.abs(d); } for (let k = 0; k < PD; k++) { const d = P.detT[k] - P.det[k]; P.det[k] += d * 0.28; mv += Math.abs(d); }
       const anim = mv > 0.02;
       if (anim || P.dirty) { drawPortraitLayer(); P.dirty = anim; }
@@ -163,13 +172,25 @@ const PISTES = (() => {
       const live = !!a && pk > 0.003, ov = !!L && now - L.t < 1500, busy = P.busy;
       // rien ne bouge : on garde l'image telle quelle
       if (!anim && !live && !liveWas && !ov && !ovWas && busy === busyWas && !drawScope.force) return;
-      // le son qui joue seul : 30 images par seconde suffisent
-      if (!anim && !ov && !drawScope.force && busy === busyWas && (drawScope.n = (drawScope.n || 0) + 1) % 2) return;
+      // [stabilité] le son qui joue seul : la forme d'onde en direct est redessinée à chaque image, et seulement sa partie de l'écran (un tiers des pixels)
       drawScope.force = false; liveWas = live; ovWas = ov; busyWas = busy;
+      const mid = H / 2, x2 = 8, w2 = W - 16;
       c.clearRect(0, 0, W, H); c.drawImage(pc, 0, 0);
-      const mid = H / 2, x2 = W * 0.63, w2 = W - x2 - 6;
-      if (live) { c.lineWidth = 1.8; c.strokeStyle = 'rgba(255,236,200,.75)'; c.beginPath(); const m = a.length, g = 0.85 / Math.max(0.05, pk); for (let k = 0; k < m; k += 4) { const x = x2 + (k / m) * w2, y = mid - a[k] * g * mid * 0.8; k ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
-      if (busy || anim) { c.fillStyle = 'rgba(255,177,61,.85)'; c.beginPath(); c.arc(W - 16, 16, 5, 0, 7); c.fill(); }
+      if (live) {
+        // fenêtre : 3 périodes de la note (synthé) ou 30 ms (batterie), calée sur un passage par zéro montant → l'image tient en place
+        const sr = TB.ctx.sampleRate, f0 = drum ? 0 : 440 * Math.pow(2, (TB.tonal.stepNote(ST.sel, 0) - 69) / 12);
+        const span = Math.round(Math.max(sr * 0.004, Math.min(a.length * 0.5, f0 ? sr / f0 * 3 : sr * 0.03)));
+        let k0 = 0; for (let k = 1; k < a.length - span; k++) if (a[k - 1] < 0 && a[k] >= 0) { k0 = k; break; }
+        let pw = 0; for (let k = k0; k < k0 + span; k++) { const v = Math.abs(a[k]); if (v > pw) pw = v; }
+        c.fillStyle = 'rgba(12,8,4,.5)'; c.fillRect(0, 0, W, H);
+        const g = 0.9 / Math.max(0.05, pw), stp = Math.max(1, Math.ceil(span / 320));
+        c.beginPath(); for (let k = 0; k <= span; k += stp) { const x = x2 + (k / span) * w2, y = mid - a[k0 + k] * g * mid * 0.82; k ? c.lineTo(x, y) : c.moveTo(x, y); }
+        // planche GA-1 : la forme d'onde principale en ambre vif (#F5A623) avec son halo lumineux
+        c.save(); c.strokeStyle = '#F5A623'; c.globalAlpha = 0.18; c.lineWidth = 12; c.stroke(); c.globalAlpha = 0.35; c.lineWidth = 6; c.stroke(); c.restore();
+        c.strokeStyle = '#FFC45C'; c.lineWidth = 3.2; c.stroke();
+        c.font = '18px "Share Tech Mono", monospace'; c.fillStyle = 'rgba(255,200,120,.8)'; c.fillText('DIRECT', 150, H - 12);
+      }
+      if (busy || anim) { c.fillStyle = 'rgba(255,177,61,.85)'; c.beginPath(); c.arc(W - 18, H - 18, 5, 0, 7); c.fill(); }
       overlay(now);
     }
     drawScope.force = true;
@@ -225,9 +246,7 @@ const PISTES = (() => {
       const i = ST.sel, kv = TB.S.kit.v[i], p = kv.p || {}, K = TB.S.kit;
       const W = env.width, H = env.height, c = ex, pad = 16, lt = document.body.classList.contains('leger');
       const X = (u) => pad + u * (W - 2 * pad), Y = (v) => H - pad - v * (H - 2 * pad);
-      c.clearRect(0, 0, W, H);
-      c.strokeStyle = 'rgba(255,177,61,.16)'; c.lineWidth = 2; c.beginPath();
-      for (let x = 0; x <= W; x += W / 10) { c.moveTo(x, 0); c.lineTo(x, H); } for (let y = 0; y <= H; y += H / 10) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
+      c.clearRect(0, 0, W, H);   // calque transparent posé sur le son : pas de quadrillage à lui
       const line = (pts, o = {}) => {
         if (!pts.length) return;
         c.save(); c.beginPath(); pts.forEach(([u, v], k) => (k ? c.lineTo(X(u), Y(v)) : c.moveTo(X(u), Y(v))));
@@ -251,7 +270,7 @@ const PISTES = (() => {
           if (V.filt) filterResp(p.cut || 18000, p.res || 0, p.ftype | 0, { w: 2, a: 0.45, thin: true, dash: [6, 6] });
           const pts = adsrPts(p.atk == null ? 0.005 : p.atk, p.dec == null ? 0.3 : p.dec, p.sus == null ? 1 : p.sus, p.rel == null ? 0.3 : p.rel);
           line(pts, { fill: 'rgba(255,177,61,.2)' }); knob(pts, V.keys, [1, 2, 4]);
-          if (V.filt) txt('FILTRE', W - 96, 26);
+          if (V.filt) txt('FILTRE', W - 96, 78);
           break;
         }
         case 'ops': {
@@ -296,7 +315,7 @@ const PISTES = (() => {
           if ((p.var || 0) > 0.02) for (const o of [-1, 1]) line(fn((u) => amp(u * (1 + o * p.var * 0.25))), { w: 1.5, a: 0.3, thin: true });
           line(fn(amp, 120), { fill: 'rgba(255,177,61,.2)' });
           const A = TB.ALGOS[kv.algo], pe = A && A.p ? A.p.findIndex((n) => /pitch/i.test(n)) : -1;
-          if (pe >= 0) { const amt = p[pe ? 'p2' : 'p1'] || 0; line(fn((u) => 0.35 + amt * 0.6 * Math.exp(-u / 0.05)), { w: 2, a: 0.6, thin: true, dash: [6, 5] }); txt('PITCH', W - 86, 26); }
+          if (pe >= 0) { const amt = p[pe ? 'p2' : 'p1'] || 0; line(fn((u) => 0.35 + amt * 0.6 * Math.exp(-u / 0.05)), { w: 2, a: 0.6, thin: true, dash: [6, 5] }); txt('PITCH', W - 86, 78); }
           break;
         }
         case 'dfilt': {
@@ -364,7 +383,7 @@ const PISTES = (() => {
               if (Math.abs(fl) > 0.01) { const r = f / fc, lp = 1 / Math.sqrt(Math.pow(1 - r * r, 2) + Math.pow(r / q, 2)); g += 20 * Math.log10(Math.max(1e-4, fl < 0 ? lp : r * r * lp)); } return g; };
             line([[0, 0.5], [1, 0.5]], { w: 1.5, a: 0.35, thin: true, dash: [6, 6] });
             line(fn((u) => clamp(0.5 + db(20 * Math.pow(1000, u)) / 48, 0, 1), 140), { fill: 'rgba(255,177,61,.18)' });
-            if (Math.abs(F.lfd) > 0.01 && Math.abs(fl) > 0.01) txt('LFO', W - 70, 26);
+            if (Math.abs(F.lfd) > 0.01 && Math.abs(fl) > 0.01) txt('LFO', W - 70, 78);
           } else {
             const g = Math.pow(10, F.drv * 36 / 20), q = F.bits > 0.01 ? Math.pow(2, Math.round(23 - 21 * F.bits) / 4) : 0;
             line([[0, 0], [1, 1]], { w: 1.5, a: 0.35, thin: true, dash: [6, 6] });
@@ -410,17 +429,80 @@ const PISTES = (() => {
       const up = (e) => { if (g && e.pointerId === g.id) { g = null; CTRL.gestureEnd(); } };
       env.addEventListener('pointerup', up); env.addEventListener('pointercancel', up);
     }
+    // ---- grille 8×8 : les 64 pas de la piste choisie (rangée 1 = pas 1–8 … rangée 8 = pas 57–64) ----
+    // toucher : allumer / éteindre (au-delà de la longueur, la piste s'allonge) · glisser : peindre · appui long : accent
+    const pgx = pat.getContext('2d'); let patSig = '';
+    // pas allumés en couleurs vives, une teinte par rangée (comme les pads RVB d'un contrôleur) : ils ressortent sur l'ambre de l'écran
+    const ROWC = ['#FF4040', '#FF8A1E', '#FFD21C', '#46E04A', '#1FD6EA', '#3D7DFF', '#A55CFF', '#FF4FB8'];
+    pat._tip = () => 'MOTIF DE LA PISTE : 64 pas, 8 rangées de 8\nToucher : allumer / éteindre · glisser : peindre plusieurs pas · appui long : accent';
+    function setStep(i, k, on, audition) {
+      const T = TB.S.pat.t[i], st = T.s[k];
+      if (on && k >= T.len) { T.len = Math.min(64, Math.ceil((k + 1) / 8) * 8); TB.seq.resync(i); toast('LONGUEUR T' + (i + 1) + ' → ' + T.len + ' PAS'); }
+      st.on = on ? 1 : 0; if (!on) st.acc = 0;
+      ST.stepLast = k; if (on && audition && !TB.playing) MODES.auditionStep(i, k);
+      CTRL.emit('pattern', i); CTRL.commitSoon(300);
+    }
+    function stepAcc(i, k) {
+      const T = TB.S.pat.t[i]; if (k >= T.len) return; const st = T.s[k];
+      if (!st.on) { st.on = 1; st.acc = 1; } else st.acc = st.acc ? 0 : 1;
+      toast('PAS ' + (k + 1) + (st.acc ? ' · ACCENT' : ' · SANS ACCENT')); CTRL.emit('pattern', i); CTRL.commitSoon(300);
+    }
+    {
+      let g = null;
+      const cellAt = (e) => { const r = pat.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; return x < 0 || y < 0 || x >= 1 || y >= 1 ? -1 : Math.floor(y * 8) * 8 + Math.floor(x * 8); };
+      pat.style.touchAction = 'none';
+      pat.addEventListener('pointerdown', (e) => {
+        if (e.button > 0 || g) return; const k = cellAt(e); if (k < 0) return; e.preventDefault();
+        try { pat.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
+        const i = ST.sel; g = { id: e.pointerId, i, k, val: TB.S.pat.t[i].s[k].on ? 0 : 1, moved: false, long: false, done: new Set([k]) };
+        g.t = setTimeout(() => { if (g && !g.moved) { g.long = true; stepAcc(g.i, g.k); } }, 480);
+      });
+      pat.addEventListener('pointermove', (e) => {
+        if (!g || e.pointerId !== g.id || g.long) return; const k = cellAt(e); if (k < 0 || g.done.has(k)) return;
+        if (!g.moved) { g.moved = true; clearTimeout(g.t); setStep(g.i, g.k, g.val); }
+        g.done.add(k); setStep(g.i, k, g.val);
+      });
+      const end = (e) => {
+        if (!g || e.pointerId !== g.id) return; clearTimeout(g.t);
+        if (!g.moved && !g.long && e.type === 'pointerup') setStep(g.i, g.k, g.val, true);
+        g = null;
+      };
+      pat.addEventListener('pointerup', end); pat.addEventListener('pointercancel', end);
+      pat.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+    // redessinée seulement quand un pas, la longueur ou la tête de lecture change
+    function drawPat() {
+      const i = ST.sel, T = TB.S.pat.t[i], len = T.len, pos = TB.playing ? ST.pos[i] : -1;
+      let s = i + '|' + len + '|' + pos + '|'; for (let k = 0; k < 64; k++) { const st = T.s[k]; s += st.on ? (st.acc ? 'A' : 'o') : '.'; }
+      if (s === patSig) return; patSig = s;
+      const lt = len + ' PAS'; if (patL.textContent !== lt) patL.textContent = lt;
+      const c = pgx, W = pat.width, gap = 6, cs = (W - gap * 7) / 8;
+      c.clearRect(0, 0, W, W);
+      for (let k = 0; k < 64; k++) {
+        const x = (k % 8) * (cs + gap), y = (k >> 3) * (cs + gap), st = T.s[k], inL = k < len, here = k === pos;
+        if (inL) { c.fillStyle = (k % 4 === 0) ? 'rgba(255,177,61,.16)' : 'rgba(255,177,61,.09)'; c.fillRect(x, y, cs, cs); }
+        if (st.on) {
+          // pas allumé : couleur de sa rangée, avec un halo ; accent : cœur blanc ; hors longueur : couleur éteinte
+          const col = ROWC[k >> 3];
+          if (inL) { c.globalAlpha = 0.35; c.fillStyle = col; c.fillRect(x - 5, y - 5, cs + 10, cs + 10); c.globalAlpha = 1; }
+          c.globalAlpha = inL ? 1 : 0.3; c.fillStyle = here ? '#FFFFFF' : col; c.fillRect(x, y, cs, cs); c.globalAlpha = 1;
+          if (inL && st.acc && !here) { c.fillStyle = 'rgba(255,255,255,.85)'; c.fillRect(x + cs * 0.28, y + cs * 0.28, cs * 0.44, cs * 0.44); }
+        }
+        c.lineWidth = here ? 4 : 2; c.strokeStyle = here ? '#FFF2D6' : inL ? 'rgba(255,177,61,.38)' : 'rgba(255,177,61,.12)';
+        c.strokeRect(x + c.lineWidth / 2, y + c.lineWidth / 2, cs - c.lineWidth, cs - c.lineWidth);
+      }
+    }
     let fr = 0;
     E = {
       el,
       frame() {
         const kv = TB.S.kit.v[ST.sel];
         const s = [ST.sel, ST.page, ST.fxMode, kv.type, kv.algo, kv.p && kv.p.mode, kv.p && kv.p.lang, UI.kitRev].join('|');
-        fx.classList.toggle('solid', ST.fxMode === 1); tfx.classList.toggle('solid', ST.fxMode === 2);
+        fx.classList.toggle('solid', GLOB()); tfx.classList.toggle('solid', ST.fxMode === 2);
         if (s !== sig) { sig = s; relabel(); }
         const br = ST.smc === 'branche'; knobs.forEach((c) => { c.setVpot(br); c.sync(); });
         fr++; if (!document.body.classList.contains('leger') || fr % 2) drawScope(performance.now());
-        drawEnv();
+        drawEnv(); drawPat();
       }
     };
     return el;
@@ -484,10 +566,12 @@ const PISTES = (() => {
   }
   function stripEcran(i) {
     const on = oname(i);
-    const fimg = img('fader.png', 'display:block;width:122px;height:166px'), cap = img('fcap.png', '', 'fcap'), gh = h('div', { class: 'fghost' });
-    const fz = h('div', { class: 'fzone', role: 'slider', 'aria-label': 'Niveau T' + (i + 1) }, fimg, gh, cap);
+    // fader rendu en 3D : platine peinte (fente traversante), lumière de la fente (couleur de la piste, suit le niveau), chapeau alu
+    const led = h('div', { class: 'fled' }), spill = h('div', { class: 'fspill' });
+    const fimg = img('3d/fader-platine.webp', '', 'fplate'), cap = img('3d/fader-chapeau.webp', '', 'fcap'), gh = h('div', { class: 'fghost' });
+    const fz = h('div', { class: 'fzone', role: 'slider', 'aria-label': 'Niveau T' + (i + 1), style: '--led:' + COL[i] }, led, fimg, spill, gh, cap);
     const fid = () => PAGES.faderId(PAGES.cur(), i), knid = () => PAGES.stripKnob(null, i);
-    drag(fz, fid, { range: 122, axis: 'y' });
+    drag(fz, fid, { range: 142, axis: 'y' });
     const kE = key(58, 44, 'k_edit', 'k_edit_on', 'EDIT'), kM = key(58, 44, 'k_mute', 'k_mute_on', 'MUTE'), kS = key(58, 44, 'k_solo', 'k_solo_on', 'SOLO'), kR = key(58, 44, 'k_rec', 'k_rec_on', 'FX');
     chanKey(kE, 'SEL', i); chanKey(kM, 'M', i); chanKey(kS, 'S', i); chanKey(kR, 'R', i);
     const spark = h('canvas', { width: 116, height: 28, class: 'spark' }), lv = h('span', { class: 'otx' });
@@ -503,19 +587,20 @@ const PISTES = (() => {
       el, i,
       frame(now) {
         on._dot.classList.toggle('hit', now - ST.flash[i] < 110);
-        const isSel = ST.sel === i; if (isSel !== sel) { sel = isSel; fimg.src = UI.src(isSel ? 'fader_sel.png' : 'fader.png'); el.classList.toggle('sel', isSel); }
+        const isSel = ST.sel === i; if (isSel !== sel) { sel = isSel; el.classList.toggle('sel', isSel); }
         const pg = PAGES.cur();
         keyView(kE, 'SEL', i, pg); keyView(kM, 'M', i, pg); keyView(kS, 'S', i, pg); keyView(kR, 'R', i, pg);
         el.classList.toggle('soloed-out', CTRL.anySolo() && !ST.solo[i]);
         const f = fid(), kid = knid(), mo = f.startsWith('morph'), x = CTRL.get01(f), c = CTRL.get01(kid), g = MIDI.ghost(f), kt = CTRL.text(kid), s = f + x.toFixed(4) + kid + c.toFixed(4) + g + kt;
         if (s !== last) {
-          last = s; cap.style.top = (3 + (1 - x) * 122).toFixed(1) + 'px';
-          gh.style.display = g == null ? 'none' : 'block'; if (g != null) gh.style.top = (23 + (1 - g) * 122).toFixed(1) + 'px';
+          // course du chapeau : centre de y 22 (haut) à y 164 (bas) ; l'image du chapeau fait 80 × 60, chapeau au centre
+          last = s; cap.style.top = (22 + (1 - x) * 142 - 30).toFixed(1) + 'px';
+          gh.style.display = g == null ? 'none' : 'block'; if (g != null) gh.style.top = (22 + (1 - g) * 142).toFixed(1) + 'px';
           lv.textContent = mo ? 'MORPH ' + CTRL.text('morph:' + i) : Math.round(x * 100) + ' %';
           rot.style.transform = 'rotate(' + (-135 + 270 * c).toFixed(1) + 'deg)'; kv.textContent = kt; kl.textContent = PAGES.stripKnobLabel(pg);
         }
         if (++fr % 4 === 0) {
-          sp[sk] = TB.ctx ? clamp((TB.level(i) + 54) / 48) : 0; sk = (sk + 1) % sp.length;
+          sp[sk] = TB.ctx ? clamp((TB.level(i) + 54) / 48) : 0; fz.style.setProperty('--ledk', sp[sk].toFixed(2)); sk = (sk + 1) % sp.length;
           sx.clearRect(0, 0, 116, 28); sx.strokeStyle = '#DDF6FF'; sx.lineWidth = 2.4; sx.beginPath();
           for (let k = 0; k < sp.length; k++) { const y = 25 - sp[(sk + k) % sp.length] * 22; k ? sx.lineTo(k * 4, y) : sx.moveTo(0, y); } sx.stroke();
         }

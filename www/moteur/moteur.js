@@ -98,19 +98,25 @@ let ctx=null,G=null,SR=48000,LIVE=null,O=null,wkReady=new WeakMap();
 const nodes=Array(NV).fill(null);
 // le module est fabriqué à partir du texte de la fonction : blob (https, localhost) puis data: (fichier ouvert en local, file://)
 let WKSRC=null,WKURL=null;
+function wkSrc(){return WKSRC||(WKSRC='('+TB_SYNTH_WORKLET.toString()+')('+(typeof TB_MODULES_DSP=='function'?TB_MODULES_DSP():'null')+');');}
 async function loadWorklet(c){if(wkReady.get(c))return;if(!c.audioWorklet)throw new Error('AudioWorklet indisponible (navigateur trop ancien ou page non sécurisée)');
  // [interface] le module est préparé une seule fois (les aperçus du son en créent un contexte à chaque fois)
- const src=WKSRC||(WKSRC='('+TB_SYNTH_WORKLET.toString()+')('+(typeof TB_MODULES_DSP=='function'?TB_MODULES_DSP():'null')+');');let err=null;
+ const src=wkSrc();let err=null;
  if(!WKURL)WKURL=URL.createObjectURL(new Blob([src],{type:'application/javascript'}));
  try{await c.audioWorklet.addModule(WKURL);wkReady.set(c,1);}catch(e){err=e;}
  if(!wkReady.get(c)){try{await c.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(src));wkReady.set(c,1);}catch(e){err=e;}}
  // [interface] dernier recours : le même module en fichier (pages hébergées dont la politique de sécurité refuse blob: et data:)
  if(!wkReady.get(c)){const f=(typeof self!='undefined'&&self.TB_WORKLET_URL)||'moteur/tb-synth-module.js';try{await c.audioWorklet.addModule(f);wkReady.set(c,1);}catch(e){throw new Error('Chargement du moteur temps réel impossible : '+(err&&err.message)+' / '+e.message);}}}
-function sp(p,v,tc){const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch(e){}p.setTargetAtTime(v,t,tc||.012);}
+// [stabilité] un réglage identique n'est pas renvoyé : chaque envoi modifie la file d'automation que lit le fil audio
+function sp(p,v,tc){tc=tc||.012;if(p._tv===v&&p._tc===tc)return;p._tv=v;p._tc=tc;const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch(e){}p.setTargetAtTime(v,t,tc);}
 function curve(k){const n=2048,c=new Float32Array(n),d=Math.tanh(k);for(let i=0;i<n;i++){const x=i/(n-1)*2-1;c[i]=Math.tanh(k*x)/d;}return c;}
+// [stabilité] la branche saturée (WaveShaper suréchantillonné ×2) n'est branchée que quand le drive sert : 9 tranches × 2 de calcul en moins au repos
 function mkDrive(c){const i=c.createGain(),dry=c.createGain(),pre=c.createGain(),sh=c.createWaveShaper(),wet=c.createGain(),o=c.createGain();
- sh.curve=curve(3);sh.oversample='2x';wet.gain.value=0;i.connect(dry);dry.connect(o);i.connect(pre);pre.connect(sh);sh.connect(wet);wet.connect(o);
- return{i,o,set(d){sp(dry.gain,1-d);sp(pre.gain,(1+d*12)/3);sp(wet.gain,d*.8)}};}
+ sh.curve=curve(3);sh.oversample='2x';wet.gain.value=0;i.connect(dry);dry.connect(o);pre.connect(sh);sh.connect(wet);wet.connect(o);
+ let on=false,offT=0;
+ return{i,o,set(d){if(d>.0005){if(offT){clearTimeout(offT);offT=0;}if(!on){on=true;i.connect(pre);}}
+  sp(dry.gain,1-d);sp(pre.gain,(1+d*12)/3);sp(wet.gain,d*.8);
+  if(d<=.0005&&on&&!offT){if(O){on=false;try{i.disconnect(pre);}catch(e){}}else offT=setTimeout(()=>{offT=0;if(on&&wet.gain._tv<=.0005*.8){on=false;try{i.disconnect(pre);}catch(e){}}},300);}}};}
 // compresseur sans anticipation (worklet tb-dyn) : mêmes AudioParams que DynamicsCompressorNode, sans les 6 ms de retard
 function mkDyn(c,clip){const n=new AudioWorkletNode(c,'tb-dyn',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{clip:!!clip}});
  for(const k of['threshold','knee','ratio','attack','release'])n[k]=n.parameters.get(k);return n;}
@@ -138,7 +144,7 @@ function buildGraph(c){const g=()=>c.createGain(),sum=g(),comp=mkDyn(c),mk=g(),m
  mo.connect(mg);mg.connect(dl.delayTime);mo.connect(mg2);mg2.connect(dl2.delayTime);mo.start();
  // pistes
  // pistes : la tranche de la piste, puis sortie directe (dry) ou vers les effets de jeu (wet)
- const V=Array.from({length:NV},(_,i)=>{const inp=g(),dr=mkDrive(c),send=g(),lvl=g(),pan=c.createStereoPanner(),scp=c.createAnalyser(),dry=g(),wet=g();scp.fftSize=512;let flt=null;
+ const V=Array.from({length:NV},(_,i)=>{const inp=g(),dr=mkDrive(c),send=g(),lvl=g(),pan=c.createStereoPanner(),scp=c.createAnalyser(),dry=g(),wet=g();scp.fftSize=2048;let flt=null;
   wet.gain.value=0;
   if(KIND[i]=='drum'){flt=c.createBiquadFilter();flt.Q.value=.707;inp.connect(flt);flt.connect(dr.i);}else inp.connect(dr.i);
   const ins=new AudioWorkletNode(c,'tb-ins',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{p:clone((S.kit.v[i]&&S.kit.v[i].fx)||FXDEF),bpm:S.bpm,t0:0}});
@@ -149,12 +155,17 @@ function buildGraph(c){const g=()=>c.createGain(),sum=g(),comp=mkDyn(c),mk=g(),m
  return{c,sum,comp,mk,md,vol,pfx,fxIn,mst,an,lim,bcomp,bmk,bcompF,bmkF,retD,retF,dl,lp,fb,ret,mo,mg,dl2,lp2,fb2,mg2,pR,ret2,rpre,conv,rret,irk:'',V,last:Array.from({length:NV},()=>({}))};}
 function use(g){G=g;ctx=g.c;SR=ctx.sampleRate;}
 const revLen=x=>.3+x*x*5.2;
-function makeIR(size,damp){const L=revLen(size),n=Math.ceil(L*SR),b=ctx.createBuffer(2,n,SR);
+function makeIR(size,damp,c=ctx,sr=SR){const SR=sr,L=revLen(size),n=Math.ceil(L*SR),b=c.createBuffer(2,n,SR);
  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let lp=0;for(let i=0;i<n;i++){const t=i/n,a=.08+.9*Math.pow(1-damp,.7)*(1-t*damp);lp+=Math.max(.02,a)*((R()*2-1)-lp);d[i]=lp*Math.pow(1-t,2.2+size*.6)*(i<SR*.004?i/(SR*.004):1);}}
  return b;}
+// [stabilité] fabriquer la réverb (des centaines de milliers d'échantillons) bloque l'écran : pendant un geste, on attend qu'il s'arrête
+let irT=0;function irSoon(){clearTimeout(irT);irT=setTimeout(()=>{irT=0;const g=LIVE;if(!g)return;const R3=S.kit.rev,k=Math.round(R3.size*50)+','+Math.round(R3.damp*50);
+ if(k!==g.irk){g.irk=k;g.conv.buffer=makeIR(R3.size,R3.damp,g.c,g.c.sampleRate);}},200);}
 function bbdTime(){const B=S.kit.bbd;return clamp(B.sync?BBDDIV[Math.min(7,Math.floor(B.time*8))]*60/S.bpm:.02*Math.pow(100,B.time),.01,2.4);}
-function applyParams(){if(!G)return;const K=S.kit,B=K.bbd,ms=K.mst,T=ctx.currentTime,R2=K.rev;
- sp(G.rret.gain,R2.ret*R2.ret*1.6);sp(G.rpre.delayTime,R2.pre*.25);const k=Math.round(R2.size*50)+','+Math.round(R2.damp*50);if(k!==G.irk){G.irk=k;G.conv.buffer=makeIR(R2.size,R2.damp);}
+// [stabilité] pendant un geste, applyParams est appelé à chaque mouvement du doigt : on regroupe (au plus une fois toutes les 16 ms)
+let apT=0;function applyParamsSoon(){if(O||!G||G!==LIVE){applyParams();return;}if(apT)return;apT=setTimeout(()=>{apT=0;applyParams();},16);}
+function applyParams(){if(apT&&!O&&G===LIVE){clearTimeout(apT);apT=0;}if(!G)return;const K=S.kit,B=K.bbd,ms=K.mst,T=ctx.currentTime,R2=K.rev;
+ sp(G.rret.gain,R2.ret*R2.ret*1.6);sp(G.rpre.delayTime,R2.pre*.25);const k=Math.round(R2.size*50)+','+Math.round(R2.damp*50);if(k!==G.irk){if(O||!G.conv.buffer){G.irk=k;G.conv.buffer=makeIR(R2.size,R2.damp);}else irSoon();}
  K.v.forEach((kv,i)=>{const V=G.V[i];if(V.flt){V.flt.type=kv.type=='drum'?['lowpass','bandpass','highpass'][kv.filt||0]:'lowpass';if(kv.type!='drum')sp(V.flt.frequency,Math.min(20000,SR*.45));}
   if(kv.type!='drum'){V.dr.set(kv.mix.drive);sp(V.send.gain,kv.mix.send*kv.mix.send);sp(V.lvl.gain,kv.mix.level*kv.mix.level*1.2);}
   if(V.ins&&kv.fx){const f=JSON.stringify(kv.fx);if(f!==V.fxs){V.fxs=f;V.ins.port.postMessage({y:'P',p:kv.fx});}}
@@ -163,15 +174,17 @@ function applyParams(){if(!G)return;const K=S.kit,B=K.bbd,ms=K.mst,T=ctx.current
  sp(G.dl.delayTime,bbdTime());sp(G.dl2.delayTime,Math.min(2.9,bbdTime()*1.012+.013));sp(G.fb.gain,B.fb*.9);sp(G.fb2.gain,B.fb*.9);
  sp(G.lp.frequency,600*Math.pow(15,B.tone));sp(G.lp2.frequency,600*Math.pow(15,B.tone)*.92);sp(G.ret.gain,B.ret*1.1);sp(G.ret2.gain,B.ret*1.1);
  sp(G.mo.frequency,.05*Math.pow(160,B.mrate));sp(G.mg.gain,B.mdepth*.006);sp(G.mg2.gain,-B.mdepth*.006);
- const r=1+ms.amt*11;G.comp.threshold.setTargetAtTime(-ms.thr*40,T,.02);G.comp.ratio.setTargetAtTime(r,T,.02);
+ const r=1+ms.amt*11;sp(G.comp.threshold,-ms.thr*40,.02);sp(G.comp.ratio,r,.02);
  sp(G.mk.gain,Math.pow(10,ms.thr*40*(1-1/r)*.45/20));G.md.set(ms.drive);sp(G.vol.gain,ms.vol*ms.vol*1.1);
- const bu=K.bus,br=1+bu.amt*7;for(const[bc,bm]of[[G.bcomp,G.bmk],[G.bcompF,G.bmkF]]){bc.threshold.setTargetAtTime(-bu.thr*36,T,.02);bc.ratio.setTargetAtTime(br,T,.02);sp(bm.gain,Math.pow(10,bu.thr*36*(1-1/br)*.4/20));}
+ const bu=K.bus,br=1+bu.amt*7;for(const[bc,bm]of[[G.bcomp,G.bmk],[G.bcompF,G.bmkF]]){sp(bc.threshold,-bu.thr*36,.02);sp(bc.ratio,br,.02);sp(bm.gain,Math.pow(10,bu.thr*36*(1-1/br)*.4/20));}
  postMst();postPfxCfg();
  G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);}
-// latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', pour les machines qui craquent)
-const LATK='tambour5.latence';function latPref(){try{return localStorage.getItem(LATK)||'min';}catch(e){return'min';}}
+// latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', par défaut),
+// 'large' ('playback', le plus grand tampon : pour les iPad qui craquent encore). [stabilité] STABLE par défaut ; nouvelle clé de rangement
+const LATK='tambour5.latence.v2',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'};
+function latPref(){try{const v=localStorage.getItem(LATK);return v in LATH?v:'stable';}catch(e){return'stable';}}
 function setLatPref(v){try{localStorage.setItem(LATK,v);}catch(e){}}
-async function init(){if(LIVE)return TB;const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();try{c=new AC({latencyHint:lh=='min'?0:lh=='stable'?'balanced':'interactive'});}catch(e){c=new AC({latencyHint:'interactive'});}
+async function init(){if(LIVE)return TB;const AC=window.AudioContext||window.webkitAudioContext;let c;const lh=latPref();try{c=new AC({latencyHint:LATH[lh]});}catch(e){try{c=new AC({latencyHint:'balanced'});}catch(e2){c=new AC();}}
  await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  if(ctx.state!='running')await ctx.resume().catch(()=>{});return TB;}
@@ -247,8 +260,8 @@ function setByPath(o,k,v){const ks=k.split('.');if(ks.length==2){const m=ks[0].m
 function getByPath(o,k){const ks=k.split('.');if(ks.length==2){const m=ks[0].match(/^op(\d)$/);if(m)return o.ops[+m[1]-1][ks[1]];return o[ks[0]][ks[1]];}return o[k];}
 function setParam(i,k,v,t){const kv=S.kit.v[i];
  if(k.startsWith('fx.')){if(!kv.fx)kv.fx=fxDef();const f=k.slice(3);kv.fx[f]=v;const V=G&&G.V[i];if(V&&V.ins&&!O){V.ins.port.postMessage({y:'p',k:f,v});V.fxs=JSON.stringify(kv.fx);}return;}
- if(kv.type=='drum'){if(['algo','mode','filt','choke','poly'].includes(k))kv[k]=v;else kv.p[k]=v;applyParams();return;}
- if(k.startsWith('mix.')){kv.mix[k.slice(4)]=v;applyParams();return;}
+ if(kv.type=='drum'){if(['algo','mode','filt','choke','poly'].includes(k))kv[k]=v;else kv.p[k]=v;applyParamsSoon();return;}
+ if(k.startsWith('mix.')){kv.mix[k.slice(4)]=v;applyParamsSoon();return;}
  if(k=='root'){kv.root=v;return;}
  setByPath(kv.p,k,v);if(k=='mods')post(i,{y:'P',p:clone(kv.p)});else post(i,t!=null?{y:'p',k,v,t}:{y:'p',k,v});}
 function getParam(i,k){const kv=S.kit.v[i];if(k.startsWith('fx.'))return(kv.fx||FXDEF)[k.slice(3)];if(kv.type=='drum')return k in kv?kv[k]:kv.p[k];if(k.startsWith('mix.'))return kv.mix[k.slice(4)];if(k=='root')return kv.root;return getByPath(kv.p,k);}
@@ -268,7 +281,7 @@ function setType(i,type){const kv=S.kit.v[i];if(kv.type===type||!typesOf(i).some
  else{const m=modOf(type),mix=kv.type=='drum'?Object.assign({drive:0},m&&m.mix||{},{level:lvl.level,send:lvl.send}):lvl;nk=synthDef(type,m&&m.root!=null?m.root:ROOTS[type]||60,mix);}
  nk.fx=Object.assign(fxDef(),kv.fx||{});const pl=playerOf(i);if(pl&&pl.allOff&&ctx)pl.allOff(API,i);
  S.kit.v[i]=nk;syncKinds();pushParams(i);applyParams();emit({type:'kit',v:i});return true;}
-function setFx(path,v){const[a,b]=path.split('.');S.kit[a][b]=v;applyParams();}
+function setFx(path,v){const[a,b]=path.split('.');S.kit[a][b]=v;applyParamsSoon();}
 // noms des boutons selon le mode (pour la future interface et les contrôleurs)
 function labels(i){const kv=S.kit.v[i],m=modOf(kv.type);if(m&&m.labels)return typeof m.labels=='function'?m.labels(kv):m.labels;if(kv.type=='animal')return ALABELS[AMODES[kv.p.mode|0]];if(kv.type=='voix')return kv.p.lang>0?VLABELS.words:VLABELS.off;
  if(kv.type=='drum')return[['algo','mode','tune','decay'],['p1','p2','click','noise']];if(kv.type=='fm')return[['alg','op1.ratio','op2.ratio','op2.lvl'],['op3.lvl','op4.lvl','op4.fb','bright']];return[['eng','chord','det','uni'],['cut','res','evo','chorus']];}
@@ -309,7 +322,7 @@ function swapPat(k){bankFix();if(S.slot>=0)S.bank[S.slot]=clone(S.pat);const src
 function loadSlot(k,go){bankFix();if(playing){pend=k;emit({type:'slot',k,pend:1});return;}swapPat(k);if(go)play();}
 function nextBar(){const q=master.tick%16;return master.next+(q?16-q:0)*base16();}
 function onCycle(t){master.cyc++;const kv=S.kit.v[4];if(kv.p.lang>0&&kv.p.loop>0&&master.cyc%kv.p.loop==0)post(4,{y:'syl',i:0,t});}
-function sched(hz){hz=hz==null?ctx.currentTime+.12:hz;if(!O)postPfxCfg();
+function sched(hz){hz=hz==null?ctx.currentTime+.16:hz;if(!O)postPfxCfg();
  if(pend>=0){const tb=nextBar();if(tb<hz){schedTo(tb);const k=pend;pend=-1;swapPat(k);trk.forEach(r=>{r.tick=0;r.next=tb;r.lk=null});master.c0=master.tick;master.cyc=0;emit({type:'slot',k,t:tb});}}
  schedTo(hz);}
 function schedTo(hz){
@@ -320,7 +333,7 @@ function schedTo(hz){
 function begin(t0){trk.forEach(r=>{r.tick=0;r.next=t0;r.lk=null});master.tick=0;master.c0=0;master.cyc=0;master.next=t0;
  lfoAdvance(ctx.currentTime);if(S.kit.lfo.sync)lfoSt.ph=-(t0-lfoSt.t)*lfoHz();}
 function prime(){for(let v=0;v<4;v++){if(LAST.has(v)||S.kit.v[v].type!='drum')continue;const T=S.pat.t[v],st=T.s.slice(0,T.len).find(x=>x.on);if(!st)continue;const kv=S.kit.v[v],P={algo:kv.algo,mode:kv.mode,nt:st.nt||0,q:S.quant};for(const k of RK)P[k]=clamp(kv.p[k]);getBuf(v,P,false);}}
-async function play(){await init();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;timer=setInterval(()=>sched(),20);sched();postClk();}
+async function play(){await init();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;timer=setInterval(()=>sched(),25);sched();postClk();}
 function stop(){playing=0;clearInterval(timer);timer=null;allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();}
 // [interface] tempo et origine de la grille pour les effets calés sur le tempo (effets de jeu, LFO des inserts)
 const pfxCfg=()=>Object.assign(pfxpDef(),S.kit.pfxp||{},{shuf:S.pat.shuf||0});let pfxSig='';
@@ -328,7 +341,7 @@ function postPfxCfg(){if(!G||!G.pfx)return;const c=pfxCfg(),s=JSON.stringify(c);
 function postClk(){if(!G||O||!ctx)return;const run=playing?1:0,t0=run?master.next-master.tick*base16():ctx.currentTime,m={y:'clk',bpm:S.bpm,t0,run,shuf:S.pat.shuf||0};
  if(G.pfx)G.pfx.port.postMessage(m);for(const V of G.V)if(V.ins)V.ins.port.postMessage(m);}
 function resyncTrack(i){if(!playing)return;const T=S.pat.t[i],r=trk[i],k=DIVS[T.div]/MULS[T.mul],p=master.tick-master.c0;r.tick=Math.max(0,Math.ceil(p/k-1e-6));r.next=master.next+(r.tick*k-p)*base16();}
-function setBpm(b){S.bpm=clamp(b,20,420);applyParams();postClk();}
+function setBpm(b){S.bpm=clamp(b,20,420);applyParamsSoon();postClk();}
 
 /* ============================ TONALITÉ ============================ */
 // une note racine (0 = do … 11 = si) et une gamme ; à la lecture, chaque note des pistes mélodiques est ramenée sur la gamme
@@ -470,8 +483,27 @@ function pfxSet(k,on,x){k=k|0;if(k<0||k>15)return;const m={y:'fx',k};if(x!=null)
 function pfxKill(){PFX.on.fill(0);if(G&&G.pfx&&!O)G.pfx.port.postMessage({y:'kill'});emit({type:'pfx',k:-1});}
 /* ============================ [interface] APERÇU D'UN SON (portrait pour l'écran d'édition) ============================ */
 // batterie : rendu direct du coup ; synthés : une note de 0,7 s rendue hors ligne (n'interrompt pas la lecture)
+// [stabilité] le code du worklet tourne aussi dans un Worker (compilé une seule fois) : un aperçu ne crée plus de contexte audio hors ligne,
+// qui prenait le processeur au son en direct, et le rendu d'un coup de batterie ne bloque plus l'écran
+let PVW=null,PVN=0;const PVQ=new Map();
+function pvWorker(){if(PVW!==null)return PVW;PVW=false;
+ try{if(typeof Worker=='undefined'||typeof Blob=='undefined')return PVW;
+  const src='const D=('+TB_DRUM_DSP.toString()+')();const WS='+JSON.stringify(wkSrc())+';const REGS={};\n'+
+   'function reg(sr){if(REGS[sr])return REGS[sr];self.sampleRate=sr;self.currentTime=0;self.currentFrame=0;'+
+   'self.AudioWorkletProcessor=class{constructor(){this.port={postMessage(){},onmessage:null};}};const R={};self.registerProcessor=(n,c)=>{R[n]=c;};(0,eval)(WS);return REGS[sr]=R;}\n'+
+   'function synth(d){const R=reg(d.sr),P=new R["tb-synth"]({processorOptions:{kind:d.kind,params:d.params,events:d.events}}),n=Math.ceil(d.sec*d.sr),o=new Float32Array(n),L=new Float32Array(128),Rr=new Float32Array(128),outs=[[L,Rr]],ins=[[]];'+
+   'for(let i=0;i<n;i+=128){self.sampleRate=d.sr;self.currentTime=i/d.sr;self.currentFrame=i;L.fill(0);Rr.fill(0);P.process(ins,outs,{});const m=Math.min(128,n-i);for(let k=0;k<m;k++)o[i+k]=(L[k]+Rr[k])*.5;}return o;}\n'+
+   'onmessage=e=>{const d=e.data;try{const o=d.y=="drum"?D.render(d.P,d.sr):synth(d);postMessage({id:d.id,o,sr:d.sr},[o.buffer]);}catch(err){postMessage({id:d.id,err:String(err&&err.message||err)});}};';
+  const w=new Worker(URL.createObjectURL(new Blob([src],{type:'application/javascript'})));
+  w.onmessage=e=>{const d=e.data,q=PVQ.get(d.id);if(!q)return;PVQ.delete(d.id);if(d.err){console.warn('aperçu (Worker) : '+d.err);PVW=false;q.fb();}else q.res({d:d.o,sr:d.sr});};
+  w.onerror=e=>{PVW=false;for(const q of PVQ.values())q.fb();PVQ.clear();};PVW=w;}catch(e){PVW=false;}return PVW;}
 async function preview(i,o={}){const kv=S.kit.v[i],sr=o.sr||22050,sec=o.sec||.7,pl=playerOf(i);
  if(pl&&pl.preview)return pl.preview(i,{sr,sec},API);
+ const w=pvWorker();if(w){const nt=o.note||kv.root,id=++PVN,m=kv.type=='drum'?{id,y:'drum',sr,P:Object.assign({algo:kv.algo,mode:kv.mode,nt:0,q:S.quant},Object.fromEntries(RK.map(k=>[k,clamp(kv.p[k])])))}:
+  {id,y:'synth',sr,sec,kind:kv.type,params:clone(kv.p),events:[{y:'on',n:nt,v:.85,t:0},{y:'off',n:nt,t:sec*.62}]};
+  return new Promise((res,rej)=>{PVQ.set(id,{res,fb:()=>previewOld(i,{sr,sec,note:o.note}).then(res,rej)});w.postMessage(m);});}
+ return previewOld(i,o);}
+async function previewOld(i,o={}){const kv=S.kit.v[i],sr=o.sr||22050,sec=o.sec||.7;
  if(kv.type=='drum'){const P={algo:kv.algo,mode:kv.mode,nt:0,q:S.quant};for(const k of RK)P[k]=clamp(kv.p[k]);return{d:DSP.render(P,sr),sr};}
  const c=new OfflineAudioContext(1,Math.ceil(sec*sr),sr);await loadWorklet(c);const nt=o.note||kv.root;
  const nd=new AudioWorkletNode(c,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:[{y:'on',n:nt,v:.85,t:0},{y:'off',n:nt,t:sec*.62}]}});
@@ -480,7 +512,7 @@ async function preview(i,o={}){const kv=S.kit.v[i],sr=o.sr||22050,sec=o.sec||.7,
 function morphSet(i,o){const kv=S.kit.v[i];if(!o||o.type!==kv.type)return;
  if(kv.type=='drum'){for(const k of['algo','mode','filt'])if(o[k]!=null)kv[k]=o[k];Object.assign(kv.p,o.p);}
  else{kv.p=o.p;if(o.mix)Object.assign(kv.mix,o.mix);if(o.root!=null)kv.root=o.root;pushParams(i);}
- if(o.fx)kv.fx=Object.assign(kv.fx||fxDef(),o.fx);applyParams();}
+ if(o.fx)kv.fx=Object.assign(kv.fx||fxDef(),o.fx);applyParamsSoon();}
 function hasNotes(i){const T=S.pat.t[i];for(let k=0;k<T.len;k++)if(T.s[k].on)return true;return false;}
 
 /* ============================ RENDU HORS LIGNE + WAV ============================ */
@@ -501,7 +533,7 @@ function wav(buf){const ch=buf.numberOfChannels,n=buf.length,sr=buf.sampleRate,b
  return new Blob([b],{type:'audio/wav'});}
 function meter(){if(!G)return-120;const a=new Float32Array(G.an.fftSize);G.an.getFloatTimeDomainData(a);let s=0;for(const x of a)s+=x*x;return 10*Math.log10(s/a.length+1e-12);}
 // [interface] analyse par piste : forme d'onde et niveau (dB) de la piste i
-const SCB=new Float32Array(512);
+const SCB=new Float32Array(2048);
 function scope(i,arr){if(!G||!G.V[i].scp)return null;const a=arr||SCB;G.V[i].scp.getFloatTimeDomainData(a);return a;}
 function level(i){const a=scope(i);if(!a)return-120;let s=0;for(let k=0;k<a.length;k++)s+=a[k]*a[k];return 10*Math.log10(s/a.length+1e-12);}
 // [interface] commande directe d'une piste synthé : 'pb' (demi-tons), 'mw' (0..1), 'sus' (0/1), 'all'

@@ -65,7 +65,10 @@ function kaset(r,f,bw){const e=Math.exp(-Math.PI*bw/SR),c=-e*e,b=2*e*Math.cos(TP
 function karun(r,x){const y=r.a*x+r.b*r.x1+r.c*r.x2;r.x2=r.x1;r.x1=x;return y;}
 // diagramme des voyelles du bouton VOWEL : i, e, è, a, o ouvert, o, ou (F1 F2 F3, voix d'homme)
 const VCHART=[[270,2290,3010],[400,2100,2650],[580,1800,2600],[750,1250,2550],[600,950,2550],[450,850,2450],[320,850,2300]];
-function chart(x){x=clamp(x)*(VCHART.length-1);const i=Math.min(VCHART.length-2,Math.floor(x)),u=x-i;return VCHART[i].map((a,k)=>a+(VCHART[i+1][k]-a)*u);}
+function chart(x){return chartInto(x,[0,0,0]);}
+// [stabilité] même calcul, écrit dans un tampon réutilisé (aucune allocation dans le fil audio)
+function chartInto(x,o){x=clamp(x)*(VCHART.length-1);const i=Math.min(VCHART.length-2,Math.floor(x)),u=x-i,A=VCHART[i],B=VCHART[i+1];for(let k=0;k<3;k++)o[k]=A[k]+(B[k]-A[k])*u;return o;}
+const NOPH=Object.freeze({}),VBW=[60,90,150,200,260];
 // phonèmes (46 dans JIANT ; ici le même jeu, valeurs d'après les tables publiées de Klatt 1980 / Hillenbrand 1995)
 const PH={
  a:{t:'V',f:[750,1250,2550]},e:{t:'V',f:[450,1900,2550]},i:{t:'V',f:[280,2250,2950]},o:{t:'V',f:[460,850,2450]},u:{t:'V',f:[310,800,2300]},
@@ -170,30 +173,29 @@ const VOIX={
    if(rest.length){s.seg=s.seg.slice(0,s.si+1);s.seg[s.si].dur=s.st;s.seg.push(...rest);s.seg.push({k:'end',dur:1e9});V.relDelay=rest.reduce((a,b)=>a+b.dur,0);}}},
  // calcul des cibles (toutes les 16 échantillons)
  ctrl(V,tr,dt){const s=V.m,p=tr.p,shift=clamp(p.shift+(V.mB||0)*.5,-1,1),sc=Math.pow(2,shift*.42)*(1+s.rf*p.rand*.06),
-  bwk=1.75-1.35*p.reso,artic=p.artic;let F,AV=1-p.breath*.55,AF=0,AH=p.breath*.9,AN=0,fr=s.fr,burst=0;
+  bwk=1.75-1.35*p.reso,artic=p.artic,T3=s.T3||(s.T3=new Float64Array(3));let F,AV=1-p.breath*.55,AF=0,AH=p.breath*.9,AN=0,fr=s.fr,burst=0;
   if(p.lang>0&&s.seg.length){let g=s.seg[s.si];s.st+=dt;while(g&&s.st>=g.dur&&s.si<s.seg.length-1){s.st-=g.dur;s.si++;g=s.seg[s.si];if(g.k=='bur')s.burst=1;}
-   const P=PH[g.p]||{};F=P.f||s.F.slice(0,3).map(x=>x/sc);
+   const P=PH[g.p]||NOPH;if(P.f)F=P.f;else{F=T3;for(let k=0;k<3;k++)T3[k]=s.F[k]/sc;}
    switch(g.k){
     case 'vow':F=PH[g.p].f;break;
-    case 'clo':AV=g.v?.18:0;AH=0;F=[200,P.f[1],P.f[2]];break;
+    case 'clo':AV=g.v?.18:0;AH=0;T3[0]=200;T3[1]=P.f[1];T3[2]=P.f[2];F=T3;break;
     case 'bur':AV=g.v?.5:0;AF=.9;fr=P.b;break;
     case 'asp':AV=0;AH=.7+p.breath*.3;F=(PH[s.vow]||PH.a).f;break;
     case 'fri':AV=P.v?.55:0;AF=P.a;fr=P.fr;AH=P.v?0:.08;break;
     case 'nas':AV=.85;AN=1;break;
     case 'liq':AV=.9;break;
     case 'tap':AV=.35;break;
-    case 'end':AV=0;AH=0;F=s.F.slice(0,3).map(x=>x/sc);break;}
+    case 'end':AV=0;AH=0;for(let k=0;k<3;k++)T3[k]=s.F[k]/sc;F=T3;break;}
    if(V.machine)AH*=.5;}
   else{// LANG OFF : VOWEL → VOWEL2 selon TALK
    const t=V.vt,tk=p.talk;let m=0;
    if(tk>0&&tk<=.5)m=1-Math.exp(-t*tk*14);
    else if(tk>.5){const r=1+(tk-.5)*14;s.tph=(s.tph||0)+dt*r*(1+.25*Math.sin(t*1.7+s.rv*3));m=.5-.5*Math.cos(TP*s.tph);}
-   const x=clamp(p.vowel+(V.mA||0)*.5+s.rv*p.rand*.25),x2=clamp(p.vowel2+s.rv*p.rand*.25);F=chart(x+(x2-x)*m);}
+   const x=clamp(p.vowel+(V.mA||0)*.5+s.rv*p.rand*.25),x2=clamp(p.vowel2+s.rv*p.rand*.25);F=chartInto(x+(x2-x)*m,T3);}
   const tf=.006+(1-artic)*.05,ta=.003+(1-artic)*.02,kf=1-Math.exp(-dt/tf),ka=1-Math.exp(-dt/ta);
-  const tgt=[F[0]*sc,F[1]*sc,F[2]*sc,3500*sc,4500*sc];
-  for(let k=0;k<5;k++)s.F[k]+=(tgt[k]-s.F[k])*kf;
+  for(let k=0;k<5;k++){const tg=(k<3?F[k]:k==3?3500:4500)*sc;s.F[k]+=(tg-s.F[k])*kf;}
   s.AV+=(AV-s.AV)*ka;s.AF+=(AF-s.AF)*ka*1.6;s.AH+=(AH-s.AH)*ka;s.AN+=(AN-s.AN)*ka;s.fr=fr;
-  const BW=[60,90,150,200,260];for(let k=0;k<5;k++)kset(s.R[k],s.F[k],BW[k]*bwk);
+  for(let k=0;k<5;k++)kset(s.R[k],s.F[k],VBW[k]*bwk);
   kset(s.NP,270,100);kaset(s.NZ,450,100);kset(s.F1,fr[0],fr[0]/(fr[1]*2.2));kset(s.F2,fr[0]*1.45,fr[0]/(fr[1]*2.6));
   s.OQ=.68-p.buzz*.3;s.tc=.22+p.buzz*.7;},
  tick(V,tr,f){const s=V.m,p=tr.p;
@@ -216,23 +218,25 @@ const tempK=T=>Math.max(.05,(T-2.57)/(22-2.57));  // loi de Dolbear : ≈2,4× p
 function BPn(){return{b0:0,b2:0,a1:0,a2:0,x1:0,x2:0,y1:0,y2:0};}
 function bpset(r,f,Q){f=Math.min(Math.max(f,20),SR*.45);const w=TP*f/SR,al=Math.sin(w)/(2*Q),a0=1+al;r.b0=al/a0;r.b2=-al/a0;r.a1=-2*Math.cos(w)/a0;r.a2=(1-al)/a0;}
 function bprun(r,x){const y=r.b0*x+r.b2*r.x2-r.a1*r.y1-r.a2*r.y2;r.x2=r.x1;r.x1=x;r.y2=r.y1;r.y1=y;return y;}
-function rcOsc(){return{v:.4,o:1};}
+function rcOsc(){return{v:.4,o:1,lo:NaN,hi:NaN,Lc:0,Ld:0,kF:NaN,kC:NaN,kc:0,kd:0};}
 // oscillateur RC à trigger de Schmitt (40106/4093) : charge et décharge exponentielles entre deux seuils
-function rcStep(r,F,cap,lo,hi,extra){const d=.08+.84*cap,Lc=Math.log((1-lo)/(1-hi)),Ld=Math.log(hi/lo);
- const kc=1-Math.exp(-Lc*F/(d*SR)),kd=1-Math.exp(-Ld*F/((1-d)*SR));
+// [stabilité] mêmes formules ; chaque résultat est gardé tant que ses entrées restent identiques
+function rcStep(r,F,cap,lo,hi,extra){if(r.lo!==lo||r.hi!==hi){r.lo=lo;r.hi=hi;r.Lc=Math.log((1-lo)/(1-hi));r.Ld=Math.log(hi/lo);r.kF=NaN;}
+ if(r.kF!==F||r.kC!==cap){r.kF=F;r.kC=cap;const d=.08+.84*cap;r.kc=1-Math.exp(-r.Lc*F/(d*SR));r.kd=1-Math.exp(-r.Ld*F/((1-d)*SR));}const kc=r.kc,kd=r.kd;
  if(r.o){r.v+=(1-r.v)*kc+(extra||0);if(r.v>=hi)r.o=0;}else{r.v+=(0-r.v)*kd+(extra||0);if(r.v<=lo)r.o=1;}return r.o;}
 const ANIMAL={
  init(V){V.m={cm:{f:rcOsc(),s:rcOsc(),g:rcOsc(),c:rcOsc(),dc:0,lp:0,tn:0},pu:{pc:0,cyc:0,bp:BPn(),dc:0},wh:{x:.001,y:0,cn:0,pn:0},
-  wi:{ph:0,dr:0,drt:0,dt2:0,lp:0,lp2:0,dc:0},cc:0,gl:{ph:0,k:0,lx:.4,F1:BPn(),F2:BPn(),amp:1,per:1,lp:0},ar:{t:0,k:0,tt:0},nz:0};return V.m;},
+  wi:{ph:0,dr:0,drt:0,dt2:0,lp:0,lp2:0,dc:0},cc:0,gl:{ph:0,k:0,lx:.4,F1:BPn(),F2:BPn(),amp:1,per:1,lp:0,lsK:NaN,ls:1},ar:{t:0,k:0,tt:0,u:0},nz:0,szK:NaN,szR:1};return V.m;},
  noteOn(V,tr,leg){if(!V.m)ANIMAL.init(V);const a=V.m.ar;if(!leg){a.t=0;a.k=0;a.tt=0;}},
  noteOff(){},
  ctrl(){},
  // rythme d'appel commun (tous les modes sauf CMOS)
+ // [stabilité] rend l'enveloppe ; la position dans l'appel est rangée dans a.u (avant : un tableau neuf à chaque échantillon)
  rhythm(V,p,re){const a=V.m.ar,g=p.group|0;a.tt+=1/SR;
-  if(g==0){const u=Math.min(1,a.tt*3);return[1,u];}
-  a.t+=re/SR;if(a.t>=1){a.t-=1;a.k++;}const u=a.t;
-  if(g==1)return[Math.pow(Math.sin(Math.PI*u),.6),u];
-  const[n,m]=GN[g],slot=a.k%(n+m);if(slot>=n)return[0,u];const w=u<.8?Math.pow(Math.sin(Math.PI*u/.8),.5):0;return[w,u];},
+  if(g==0){a.u=Math.min(1,a.tt*3);return 1;}
+  a.t+=re/SR;if(a.t>=1){a.t-=1;a.k++;}const u=a.t;a.u=u;
+  if(g==1)return Math.pow(Math.sin(Math.PI*u),.6);
+  const G=GN[g],n=G[0],m=G[1],slot=a.k%(n+m);if(slot>=n)return 0;return u<.8?Math.pow(Math.sin(Math.PI*u/.8),.5):0;},
  hook(p,u,re){const nar=Math.min(1,16/Math.max(.01,re));return st2r(p.sweep*24*Math.exp(-u*5)*nar);},
  one(md,V,tr,f,pr){const p=tr.p,M=V.m;
   switch(md){
@@ -248,34 +252,34 @@ const ANIMAL={
    const gate=fm<30?1:Math.max(0,1-(fm-30)/10),gg=gate*(gs?1:0)+(1-gate);
    let s=(of?1:-1)*gg*g3*pr;c.dc+=.002*(s-c.dc);s-=c.dc;c.lp+=.45*(s-c.lp);return c.lp*.45;}
   case 1:{// PULSE : impulsions dans un résonateur accordé sur la note
-   const q=M.pu,re=p.rate*tempK(p.temp),[e,u]=ANIMAL.rhythm(V,p,re),fz=f*ANIMAL.hook(p,u,re),k=Math.max(1,Math.round(Math.pow(2,(1-p.click)*6)));
+   const q=M.pu,re=p.rate*tempK(p.temp),e=ANIMAL.rhythm(V,p,re),u=M.ar.u,fz=f*ANIMAL.hook(p,u,re),k=Math.max(1,Math.round(Math.pow(2,(1-p.click)*6)));
    q.pc+=fz*(1+p.detune*.04*rnd())/SR;let x=0;if(q.pc>=1){q.pc-=1;q.cyc++;if(q.cyc%k==0)x=1+p.detune*rnd()*.6;}
    const Q=1.2+p.q*p.q*60;if((M.cc&15)==0)bpset(q.bp,fz*(1+p.detune*.03),Q);
    const y=bprun(q.bp,x*e*pr),G=(SR/fz)*k*1.3/(1+40/Q);return Math.tanh(y*G);}
   case 2:{// WHSTL : syrinx à oscillateur de Hopf, le son naît au-dessus d'un seuil de pression
-   const w=M.wh,re=p.rate*tempK(p.temp),[e,u]=ANIMAL.rhythm(V,p,re);w.cn+=.003*(rnd()-w.cn);
+   const w=M.wh,re=p.rate*tempK(p.temp),e=ANIMAL.rhythm(V,p,re),u=M.ar.u;w.cn+=.003*(rnd()-w.cn);
    const press=pr*e*(p.press*1.2)+p.chaos*.35*w.cn,mu=(press-.3)*3,fz=f*ANIMAL.hook(p,u,re)*(1+p.chaos*.02*w.cn);
    const r2=w.x*w.x+w.y*w.y,kk=1+(900/SR)*(mu-r2);let x=w.x*kk,y=w.y*kk;const om=TP*fz/SR,co=Math.cos(om),si=Math.sin(om);
    w.x=x*co-y*si;w.y=x*si+y*co;if(r2<1e-8){w.x+=1e-4;}
    const amp=Math.sqrt(w.x*w.x+w.y*w.y)+1e-9;return(w.x+p.chaos*.4*(w.x*w.x-w.y*w.y)/amp)*.45;}
   case 3:{// WING : impulsion à bande limitée au battement d'ailes, dérive lente et effet Doppler
-   const q=M.wi,re=p.rate*tempK(p.temp),[e,u]=ANIMAL.rhythm(V,p,re);q.drt+=1/SR;if(q.drt>.25){q.drt=0;q.dt2=rnd();}q.dr+=.00008*((q.dt2||0)-q.dr);
+   const q=M.wi,re=p.rate*tempK(p.temp),e=ANIMAL.rhythm(V,p,re),u=M.ar.u;q.drt+=1/SR;if(q.drt>.25){q.drt=0;q.dt2=rnd();}q.dr+=.00008*((q.dt2||0)-q.dr);
    const dop=(p.group|0)==0?1:1+p.dopplr*.06*-Math.tanh((u-.5)*6),fz=f*st2r(q.dr*p.drift*2)*dop;
    const dt=Math.min(.45,fz/SR);q.ph+=dt;if(q.ph>=1)q.ph-=1;let pw=.28,s=(q.ph<pw?1:-1)-(blep(q.ph,dt))+blep((q.ph-pw+1)%1,dt);
    const c=1-Math.exp(-TP*Math.min(SR*.4,fz*(2+p.buzz*40))/SR);q.lp+=c*(s-q.lp);q.lp2+=c*(q.lp-q.lp2);q.dc+=.0015*(q.lp2-q.dc);return(q.lp2-q.dc)*e*pr*.8;}
   case 4:{// GLOTT : impulsion glottique dans deux formants (doublement de période puis chaos)
-   const g=M.gl,re=p.rate,[e,u]=ANIMAL.rhythm(V,p,re),fz=f*ANIMAL.hook(p,u,re),r=p.rough;
+   const g=M.gl,re=p.rate,e=ANIMAL.rhythm(V,p,re),u=M.ar.u,fz=f*ANIMAL.hook(p,u,re),r=p.rough;
    g.ph+=fz/(SR*g.per);if(g.ph>=1){g.ph-=1;g.k++;
     if(r<=.5){g.amp=g.k%2?1-r*2:1;g.per=g.k%2?1+r*.3:1-r*.3;}
     else{const L=3.57+(r-.5)*.86;g.lx=L*g.lx*(1-g.lx);g.amp=.6+g.lx*.6;g.per=1+(g.lx-.5)*.5*(r-.5)*2;}}
    const x=g.ph<.55?Math.sin(Math.PI*g.ph/.55)**2:0,src=(x-.3)*g.amp;g.lp+=.5*(src-g.lp);
-   const ls=Math.pow(2,p.size/24),m=p.mouth,F1=(300+m*500)*ls,F2=(700+m*550)*ls;
+   if(g.lsK!==p.size){g.lsK=p.size;g.ls=Math.pow(2,p.size/24);}const ls=g.ls,m=p.mouth,F1=(300+m*500)*ls,F2=(700+m*550)*ls;
    if((M.cc&15)==0){bpset(g.F1,F1,6);bpset(g.F2,F2,8);}
    const nz=rnd()*p.air*.6,ex=g.lp+nz;return(bprun(g.F1,ex)*2.2+bprun(g.F2,ex)*1.4)*e*pr*.8;}}
   return 0;},
  tick(V,tr,f){V.m.cc=(V.m.cc+1)|0;const p=tr.p,pr=clamp(.35+.65*V.vel)*clamp(p.press*1.15+(V.mA||0)*.5,0,1.4)/1.15;
-  const fz=p.mode==4?f:f*st2r(p.size);
-  if(tr.mx<1&&tr.pmode!=null&&tr.pmode!=p.mode){const a=tr.mx;const f0=tr.pmode==4?f:f*st2r(p.size);return ANIMAL.one(tr.pmode,V,tr,f0,p.mode==0?1:pr)*(1-a)*AGAIN[tr.pmode|0]+ANIMAL.one(p.mode,V,tr,fz,p.mode==0?1:pr)*a*AGAIN[p.mode|0];}
+  const M=V.m;if(M.szK!==p.size){M.szK=p.size;M.szR=st2r(p.size);}const fz=p.mode==4?f:f*M.szR;
+  if(tr.mx<1&&tr.pmode!=null&&tr.pmode!=p.mode){const a=tr.mx;const f0=tr.pmode==4?f:f*M.szR;return ANIMAL.one(tr.pmode,V,tr,f0,p.mode==0?1:pr)*(1-a)*AGAIN[tr.pmode|0]+ANIMAL.one(p.mode,V,tr,fz,p.mode==0?1:pr)*a*AGAIN[p.mode|0];}
   return ANIMAL.one(p.mode,V,tr,fz,p.mode==0?(.5+.5*V.vel):pr)*AGAIN[p.mode|0];}};
 const AGAIN=[.6,1.8,1.4,.7,3];
 
@@ -324,19 +328,20 @@ const FMALG=[
  {n:'1+2+3+4 (orgue)',mod:[[],[],[],[]],car:[0,1,2,3]}];
 const FMW=[x=>Math.sin(x),x=>{const s=Math.sin(x);return s>0?s:0;},x=>Math.abs(Math.sin(x)),x=>{const s=Math.sin(x);return Math.cos(x)>0?s:0;}];
 const FM={
- init(V){V.m={ph:new Float64Array(4),o:new Float64Array(4),fb:[[0,0],[0,0],[0,0],[0,0]],env:[new ADSR(),new ADSR(),new ADSR(),new ADSR()]};return V.m;},
+ init(V){V.m={ph:new Float64Array(4),o:new Float64Array(4),fb:[[0,0],[0,0],[0,0],[0,0]],env:[new ADSR(),new ADSR(),new ADSR(),new ADSR()],isC:new Uint8Array(4),dr:new Float64Array(4),drOk:0};return V.m;},
  noteOn(V,tr,leg){if(!V.m)FM.init(V);const s=V.m;if(!leg)for(let i=0;i<4;i++){s.env[i].v=0;}for(let i=0;i<4;i++)s.env[i].on(leg);},
  noteOff(V){const s=V.m;if(s)for(let i=0;i<4;i++)s.env[i].off();},
- ctrl(V,tr){const s=V.m,p=tr.p,A=FMALG[p.alg|0];s.ks=Math.pow(2,-(p.ks||0)*(V.note-60)/24);s.isC=[0,1,2,3].map(i=>A.car.includes(i));s.dr=p.ops.map(o=>Math.pow(2,o.det/1200)*o.ratio);},
- tick(V,tr,f){const s=V.m,p=tr.p,A=FMALG[p.alg|0],ops=p.ops,bA=1+(V.mA||0),bB=clamp((V.mB||0)+1,0,2);if(!s.dr)FM.ctrl(V,tr);const ks=s.ks;
+ ctrl(V,tr){const s=V.m,p=tr.p,A=FMALG[p.alg|0],C=A.car;s.ks=Math.pow(2,-(p.ks||0)*(V.note-60)/24);
+  for(let i=0;i<4;i++){let c=0;for(let j=0;j<C.length;j++)if(C[j]===i){c=1;break;}s.isC[i]=c;const o=p.ops[i];s.dr[i]=Math.pow(2,o.det/1200)*o.ratio;}s.drOk=1;},
+ tick(V,tr,f){const s=V.m,p=tr.p,A=FMALG[p.alg|0],ops=p.ops,bA=1+(V.mA||0),bB=clamp((V.mB||0)+1,0,2);if(!s.drOk)FM.ctrl(V,tr);const ks=s.ks;
   for(let i=3;i>=0;i--){const op=ops[i],e=s.env[i].tick(op.a*ks,op.d*ks,op.s,op.r*ks),fr=op.fix?op.fhz:f*s.dr[i];
    s.ph[i]+=TP*fr/SR;if(s.ph[i]>TP*1e3)s.ph[i]-=TP*1e3;
-   let m=0;for(const j of A.mod[i])m+=s.o[j]*7;
+   let m=0;const MI=A.mod[i];for(let q=0;q<MI.length;q++)m+=s.o[MI[q]]*7;
    const fbv=op.fb*bB*(s.fb[i][0]+s.fb[i][1])*.5*3.2;
    const lv=op.lvl*(1-op.vel+op.vel*V.vel)*(s.isC[i]?1:bA*p.bright);
    const y=FMW[op.wave|0](s.ph[i]+m+fbv)*e*lv;s.fb[i][1]=s.fb[i][0];s.fb[i][0]=y;s.o[i]=y;}
-  let out=0;for(const c of A.car)out+=s.o[c];return out/Math.sqrt(A.car.length);},
- done(V){const s=V.m;if(!s)return true;const A=FMALG[V.tr.p.alg|0];return A.car.every(c=>s.env[c].s==0);}};
+  let out=0;const C=A.car;for(let q=0;q<C.length;q++)out+=s.o[C[q]];return out/Math.sqrt(C.length);},
+ done(V){const s=V.m;if(!s)return true;const C=FMALG[V.tr.p.alg|0].car;for(let q=0;q<C.length;q++)if(s.env[C[q]].s!=0)return false;return true;}};
 
 const KINDS={voix:VOIX,animal:ANIMAL,nappe:NAPPE,fm:FM};
 // [modules] moteurs de son ajoutés (moteur/module-*.js) : chacun reçoit les outils communs et rend { init, noteOn, noteOff, ctrl?, tick }
@@ -344,12 +349,15 @@ if(MODS)for(const k in MODS){try{KINDS[k]=MODS[k]({SR,TP,CR,clamp,rnd,st2r,blep,
 
 /* =================================== VOIX DE POLYPHONIE =================================== */
 // [interface] chaque note est comptée : un note-off du séquenceur ne coupe plus une note tenue au clavier (même numéro).
+// [stabilité] constantes des calculs de contrôle (avant : recréées toutes les 16 échantillons)
+const LFOD=[-1,0,1,3,4,5,6],KTRK=[0,.5,1,1],MDI=Object.assign(Object.create(null),{pitch:0,cut:1,res:2,amp:3,A:4,B:5,pan:6});
+function chRd(B,N,w,d){let r=w-d;while(r<0)r+=N;const i0=r|0,u=r-i0;return B[i0%N]+(B[(i0+1)%N]-B[i0%N])*u;}
 class Voice{constructor(tr,i){this.tr=tr;this.i=i;this.act=0;this.gate=0;this.note=60;this.vel=1;this.age=0;this.env=new ADSR();this.env2=new ADSR();
  this.fl=new Filt();this.fr=new Filt();this.lfo={ph:0,st:{}};this.cs=0;this.pan=0;this.det=0;this.vt=0;this.semi=60;this.from=60;this.gt=0;this.gd=0;this.gliding=0;this.m=null;this.rnd=0;this.oL=0;this.oR=0;this.mA=0;this.mB=0;this.cutMod=0;this.fade=0;this.pend=null;this.relDelay=0;}}
 class Track{
  constructor(kind,p){this.kind=kind;this.K=KINDS[kind]||KINDS.fm;this.p=p;this.v=Array.from({length:8},(_,i)=>new Voice(this,i));this.stack=[];this.sus=0;this.held=new Set();this.cnt=new Map();this.pb=0;this.mw=0;
   this.lfo={ph:0,st:{}};this.img=1;this.mx=1;this.pmode=p.mode;this.syl=null;this.sylKey='';this.sylI=-1;this.sylT=-1;this.age=0;
-  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};}
+  this.ch={b:new Float32Array(Math.ceil(SR*.05)),w:0,ph:0};this.src=new Float64Array(7);this.md=new Float64Array(7);}
  setP(k,v){const ks=k.split('.');if(ks.length==2){const m=ks[0].match(/^op(\d)$/);if(m){this.p.ops[+m[1]-1][ks[1]]=v;return;}}
   if(k=='mode'&&this.kind=='animal'&&v!==this.p.mode){this.pmode=this.p.mode;this.mx=0;}
   this.p[k]=v;}
@@ -388,7 +396,7 @@ class Track{
   if(this.mx<1)this.mx=Math.min(1,this.mx+(i1-i0)/(SR*.6));
   // LFO de piste (FREE)
   const lr=p.lfoRate,lfoFree=p.lfoMode==1;
-  for(const v of this.v){if(!v.act)continue;
+  const VV=this.v;for(let vi=0;vi<VV.length;vi++){const v=VV[vi];if(!v.act)continue;
    for(let i=i0;i<i1;i++){
     if(v.cs<=0){v.cs=CR;const dt=CR/SR;
      // fondu de vol de voix
@@ -401,23 +409,24 @@ class Track{
      const fade=p.lfoFade>0?clamp(v.vt/p.lfoFade):1,lv=lfoWave(p.lfoWave|0,lph,lfoFree?this.lfo.st:v.lfo.st)*fade;
      const e2=v.env2.v;
      // matrice : sources → destinations
-     const src=[0,lv,e2,v.vel,(v.note-60)/24,v.rnd*2-1,this.mw];
-     const md={pitch:0,cut:0,res:0,amp:0,A:0,B:0,pan:0};
-     const lfoD=['','pitch','cut','amp','A','B','pan'][p.lfoDest|0];if(lfoD)md[lfoD]+=lv*p.lfoDepth;
-     for(const s of(p.mods||[])){if(!s||!s.src||!s.dst)continue;md[s.dst]=(md[s.dst]||0)+src[s.src]*s.amt;}
-     const ed=['cut','pitch','A'][p.envDest|0];
-     v.mA=md.A+(ed=='A'?v.env.v*p.envAmt:0);v.mB=md.B;
+     // [stabilité] sources et destinations dans deux tampons de la piste (avant : un tableau et un objet neufs toutes les 16 échantillons)
+     const SRC=this.src,MD=this.md;SRC[0]=0;SRC[1]=lv;SRC[2]=e2;SRC[3]=v.vel;SRC[4]=(v.note-60)/24;SRC[5]=v.rnd*2-1;SRC[6]=this.mw;MD.fill(0);
+     const lfoD=LFOD[p.lfoDest|0];if(lfoD>=0)MD[lfoD]+=lv*p.lfoDepth;
+     const mods=p.mods;if(mods)for(let q=0;q<mods.length;q++){const s=mods[q];if(!s||!s.src||!s.dst)continue;const di=MDI[s.dst];if(di===undefined)continue;MD[di]+=SRC[s.src]*s.amt;}
+     const edi=p.envDest|0;
+     v.mA=MD[4]+(edi===2?v.env.v*p.envAmt:0);v.mB=MD[5];
      // hauteur : profondeur 1 = ±12 demi-tons (LFO, matrice), ±24 pour l'enveloppe
-     v.pMod=md.pitch*12+(ed=='pitch'?v.env.v*p.envAmt*24:0);
-     v.aMod=md.amp;v.panM=md.pan;v.mCut=md.cut;v.mRes=md.res;
+     v.pMod=MD[0]*12+(edi===1?v.env.v*p.envAmt*24:0);
+     v.aMod=MD[3];v.panM=MD[6];v.mCut=MD[1];v.mRes=MD[2];
      if(K.ctrl)K.ctrl(v,this,dt);
-     const ft=p.ftype|0,kt=[0,.5,1,1][p.keytrk|0]*(v.semi-60)/12,oct=kt+md.cut*4+(ed=='cut'?v.env.v*p.envAmt*6:0)+(v.cutMod||0),
-      fc=p.cut*Math.pow(2,oct),res=clamp(p.res+md.res*.5,0,.99),f0=440*st2r(v.semi-69+this.pb);
+     const ft=p.ftype|0,kt=KTRK[p.keytrk|0]*(v.semi-60)/12,oct=kt+MD[1]*4+(edi===0?v.env.v*p.envAmt*6:0)+(v.cutMod||0),
+      fc=p.cut*Math.pow(2,oct),res=clamp(p.res+MD[2]*.5,0,.99),f0=440*st2r(v.semi-69+this.pb);
      v.fl.set(ft,fc,res,f0);if(kind=='nappe')v.fr.set(ft,fc,res,f0);
      const pn=clamp(v.pan+p.pan+(v.panM||0),-1,1);v.gl=Math.cos((pn+1)*Math.PI/4);v.gr=Math.sin((pn+1)*Math.PI/4);
      v.vg=(1-p.vel+p.vel*v.vel);}
     v.cs--;v.vt+=1/SR;
-    const f=440*st2r(v.semi-69+this.pb+(v.pMod||0)+p.tune+v.det/100);
+    // [stabilité] Math.pow seulement quand la hauteur change (avant : à chaque échantillon, un cinquième du temps des synthés)
+    const fx=v.semi-69+this.pb+(v.pMod||0)+p.tune+v.det/100;if(fx!==v.fx){v.fx=fx;v.fq=440*st2r(fx);}const f=v.fq;
     const e=v.env.tick(p.atk,p.dec,p.sus,p.rel);v.env2.tick(p.a2,p.d2,p.s2,p.r2);
     let fadeG=v.pend?Math.max(0,v.fade):1;
     const g=e*v.vg*(1+(v.aMod||0))*fadeG*p.gain;
@@ -434,8 +443,7 @@ class Track{
   if(kind=='nappe'&&p.chorus>0){const c=this.ch,B=c.b,N=B.length,mx=p.chorus;
    for(let i=i0;i<i1;i++){c.ph+=.35/SR;const m=(L[i]+R[i])*.5;B[c.w]=m;
     const d1=SR*(.009+.004*Math.sin(TP*c.ph)),d2=SR*(.011+.004*Math.sin(TP*c.ph+2.1));
-    const rd=d=>{let r=c.w-d;while(r<0)r+=N;const i0=r|0,u=r-i0;return B[i0%N]+(B[(i0+1)%N]-B[i0%N])*u;};
-    L[i]+=rd(d1)*mx*.7;R[i]+=rd(d2)*mx*.7;c.w=(c.w+1)%N;}}}}
+    L[i]+=chRd(B,N,c.w,d1)*mx*.7;R[i]+=chRd(B,N,c.w,d2)*mx*.7;c.w=(c.w+1)%N;}}}}
 
 /* =================================== PROCESSEUR =================================== */
 class TBSynth extends AudioWorkletProcessor{
@@ -571,6 +579,7 @@ class FDN{constructor(){const s=SR/44100,L=[1031,1327,1523,1801,2069,2297,2503,2
   s*=.25;
   for(let j=0;j<8;j++){const D=this.d[j];D[this.i[j]]=y[j]-s+x*(j&1?-.35:.35);this.i[j]=this.i[j]+1>=D.length?0:this.i[j]+1;}
   this.ol=(y[0]+y[1]-y[2]-y[3]+y[4]+y[5]-y[6]-y[7])*.42;this.or=(y[0]-y[1]+y[2]-y[3]-y[4]+y[5]-y[6]+y[7])*.42;}}
+const PX_ST=[8,4,2,1,.5,.25],PX_CUT=[16,8,4,2,1,.5,.25],PX_TKG=[1,.65,.4],PX_DUB=[.5,.75,1,1.5,2],PX_TD=[.25,.5,.75,1,1.5,2];
 class TBPfx extends AudioWorkletProcessor{
  constructor(o){super();const op=(o&&o.processorOptions)||{};this.on=new Float32Array(16);this.x=new Float32Array(16).fill(.5);this.xs=new Float32Array(16).fill(.5);this.a=new Float32Array(16);this.live=new Float32Array(16);this.qz=new Float32Array(16);
   this.bpm=op.bpm||120;this.t0=op.t0||0;this.run=op.run|0;this.n=0;this.da=1/(.008*SR);
@@ -630,7 +639,7 @@ class TBPfx extends AudioWorkletProcessor{
     case 3:{// STUTTER : répète la dernière tranche calée sur la grille (½ mesure → 1/64)
      const T=this.sh;for(let i=0;i<n;i++){T[0][(s0+i)&M]=L[i];T[1][(s0+i)&M]=R[i];}
      if(a===0&&tg===0)break;
-     const LEN=[8,4,2,1,.5,.25],idx=Math.min(5,Math.floor(x*6)),len=LEN[idx],Ls=Math.max(32,Math.round(len*15/this.bpm*SR)),S=this.st;
+     const LEN=PX_ST,idx=Math.min(5,Math.floor(x*6)),len=LEN[idx],Ls=Math.max(32,Math.round(len*15/this.bpm*SR)),S=this.st;
      // nouvelle longueur : prise au début (ou à la fin de la répétition en cours), pas au milieu d'une tranche → pas de saccade
      const fresh=S.k<0||!(tg>0&&a>0);
      if((S.k!==idx||S.L!==Ls)&&(fresh||((s0-S.s0)%S.L)<n||(s0-S.s0)<S.L)){const g=this.g16(s0),start=Math.floor(g/len)*len,ss=s0-Math.round((g-start)*15/this.bpm*SR);S.s0=Math.max(s0-H+Ls+n,ss);S.L=Ls;S.k=idx;}
@@ -659,11 +668,11 @@ class TBPfx extends AudioWorkletProcessor{
     case 9:{// RING : modulation en anneau (glisser vers le haut = plus rapide)
      const f=30*Math.pow(2000/30,xs),dp=2*Math.PI*f/SR;for(let i=0;i<n;i++){this.rg+=dp;if(this.rg>6.283185307)this.rg-=6.283185307;const m=Math.sin(this.rg),w=A[i];L[i]+=(L[i]*m-L[i])*w;R[i]+=(R[i]*m-R[i])*w;}break;}
     case 10:{// CUTTER : coupe en rythme (1 mesure → 1/64)
-     const LEN=[16,8,4,2,1,.5,.25],len=LEN[Math.min(6,Math.floor(x*7))],c=1-Math.exp(-1/((.0015+hum*.012)*SR)),fl=hum*.18;
+     const LEN=PX_CUT,len=LEN[Math.min(6,Math.floor(x*7))],c=1-Math.exp(-1/((.0015+hum*.012)*SR)),fl=hum*.18;
      for(let i=0;i<n;i++){const g=this.g16(s0+i)/len,cy=Math.floor(g),du=.5+hum*.12*this.hz(cy),o=(g-cy)<du?1:fl*(.5+.5*this.hz(cy+.5));this.cg+=(o-this.cg)*c;const m=1-A[i]+A[i]*this.cg;L[i]*=m;R[i]*=m;}break;}
     case 11:{// TALKBOX : voyelles a → e → i → o → u
-     const v=xs*4,i0=Math.min(3,Math.floor(v)),fr=v-i0,F=[0,1,2].map((j)=>VOW[i0][j]+(VOW[i0+1][j]-VOW[i0][j])*fr),G=[1,.65,.4];
-     for(let ch=0;ch<2;ch++)this.tk[ch].forEach((f,j)=>f.set(F[j],7+j*3));
+     const v=xs*4,i0=Math.min(3,Math.floor(v)),fr=v-i0,F=this.tkF||(this.tkF=new Float64Array(3)),G=PX_TKG;for(let j=0;j<3;j++)F[j]=VOW[i0][j]+(VOW[i0+1][j]-VOW[i0][j])*fr;
+     for(let ch=0;ch<2;ch++){const T=this.tk[ch];for(let j=0;j<T.length;j++)T[j].set(F[j],7+j*3);}
      for(let i=0;i<n;i++){const w=A[i];for(let ch=0;ch<2;ch++){const X=ch?R:L,u=X[i]*1.6;let y=0;for(let j=0;j<3;j++){const f=this.tk[ch][j];f.run(u);y+=f.bp*f.k*G[j];}X[i]+=(y*5-X[i])*w;}}break;}
     case 12:{// VIBROFLANGE : haut = flanger, bas = wobble (vibrato)
      const d=(xs-.5)*2,m=Math.abs(d),fl=d>=0,rate=fl?.12+m*2.2:2+m*7,dp=2*Math.PI*rate/SR;
@@ -672,14 +681,14 @@ class TBPfx extends AudioWorkletProcessor{
        if(fl){const dl=(.003+.0025*sc*(.4+m*.6))*SR,y=B.get(dl);B.put(X[i]+y*(.35+m*.4));X[i]+=((X[i]+y)*.6-X[i])*w;}
        else{B.put(X[i]);const dl=(.006+.005*sc*(.2+m*.8))*SR,y=B.get(dl);X[i]+=(y-X[i])*w;}}}break;}
     case 13:{// DUB : écho à bande calé sur le tempo (glisser vers le haut = plus lent, plus long) ; la queue continue
-     const TT=[.5,.75,1,1.5,2],tgt=Math.min(130000,TT[Math.min(4,Math.floor(x*5))]*60/this.bpm*SR),fb=.45+x*.47,cl=1-Math.exp(-1/(.08*SR)),lpc=1-Math.exp(-2*Math.PI*2600/SR),hpc=1-Math.exp(-2*Math.PI*140/SR);
+     const TT=PX_DUB,tgt=Math.min(130000,TT[Math.min(4,Math.floor(x*5))]*60/this.bpm*SR),fb=.45+x*.47,cl=1-Math.exp(-1/(.08*SR)),lpc=1-Math.exp(-2*Math.PI*2600/SR),hpc=1-Math.exp(-2*Math.PI*140/SR);
      if(!this.dt)this.dt=tgt;let e=0;
      for(let i=0;i<n;i++){this.dt+=(tgt-this.dt)*cl;const w=A[i];
       for(let ch=0;ch<2;ch++){const X=ch?R:L,B=this.db[ch],y=B.get(this.dt*(ch?1.013:1));this.dlp[ch]+=(y-this.dlp[ch])*lpc;this.dhp[ch]+=(this.dlp[ch]-this.dhp[ch])*hpc;const z=this.dlp[ch]-this.dhp[ch];
        B.put(Math.tanh((X[i]*w+z*fb)*1.1)/1.1);X[i]+=z*.8;e+=z<0?-z:z;}}
      this.quiet(k,tg,a,e<1e-5*n,n,this.dt*1.05+.1*SR);break;}
     case 14:{// TEMPO DELAY : écho stéréo en ping-pong (glisser vers le haut = écart plus long) ; la queue continue
-     const TT=[.25,.5,.75,1,1.5,2],tgt=Math.min(130000,TT[Math.min(5,Math.floor(x*6))]*60/this.bpm*SR),cl=1-Math.exp(-1/(.03*SR));if(!this.tdt)this.tdt=tgt;let e=0;
+     const TT=PX_TD,tgt=Math.min(130000,TT[Math.min(5,Math.floor(x*6))]*60/this.bpm*SR),cl=1-Math.exp(-1/(.03*SR));if(!this.tdt)this.tdt=tgt;let e=0;
      for(let i=0;i<n;i++){this.tdt+=(tgt-this.tdt)*cl;const w=A[i],yl=this.tdl[0].get(this.tdt),yr=this.tdl[1].get(this.tdt);
       this.tdl[0].put((L[i]+R[i])*.5*w+yr*.5);this.tdl[1].put(yl*.5);L[i]+=yl*.75;R[i]+=yr*.75;e+=Math.abs(yl)+Math.abs(yr);}
      this.quiet(k,tg,a,e<1e-5*n,n,this.tdt*1.05+.1*SR);break;}
