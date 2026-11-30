@@ -1,0 +1,88 @@
+# Compile TAMBOUR pour iPad sur un Mac de GitHub, sans signature.
+# Le fichier TAMBOUR.ipa obtenu se signe et s'installe depuis Windows
+# avec Sideloadly (identifiant Apple gratuit).
+#
+# Gratuit si le dépôt est public. Dépôt privé : les minutes macOS
+# comptent x10 dans le quota gratuit.
+
+name: iOS (ipa non signée)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26          # Xcode 26, exigé par Capacitor 8
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Outils
+        run: |
+          xcodebuild -version
+          node -v
+
+      - name: Dépendances npm
+        run: npm install --no-audit --no-fund
+
+      - name: Projet Xcode (régénéré à chaque build)
+        run: |
+          test -f www/index.html || { echo "www/index.html manquant"; exit 1; }
+          rm -rf ios
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Réglages de l'app (Info.plist)
+        run: |
+          P=ios/App/App/Info.plist
+          plutil -replace CFBundleDisplayName -string "TAMBOUR" "$P"
+          # Son en arrière-plan / écran verrouillé
+          plutil -replace UIBackgroundModes -json '["audio"]' "$P"
+          # Plein écran, pas de Split View ni de barre d'état
+          plutil -replace UIRequiresFullScreen -bool YES "$P"
+          plutil -replace UIStatusBarHidden -bool YES "$P"
+          plutil -replace UIViewControllerBasedStatusBarAppearance -bool NO "$P"
+          # Au cas où le module MIDI utilise le Bluetooth
+          plutil -replace NSBluetoothAlwaysUsageDescription -string "TAMBOUR utilise le Bluetooth pour les contrôleurs MIDI." "$P"
+          plutil -lint "$P"
+
+      - name: Compilation (sans signature)
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build
+
+      - name: Fichier .ipa
+        run: |
+          APP=build/Build/Products/Release-iphoneos/App.app
+          test -d "$APP" || { echo "App.app introuvable"; exit 1; }
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry TAMBOUR.ipa Payload
+          ls -lh TAMBOUR.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMBOUR-ipa-${{ github.run_number }}
+          path: out/TAMBOUR.ipa
+          retention-days: 14
