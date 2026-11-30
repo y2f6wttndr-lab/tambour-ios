@@ -56,8 +56,6 @@ const UI = (() => {
       e.preventDefault(); e.stopPropagation();
       // MODE APPRENTISSAGE : toucher un bouton qui a une cible MIDI la propose à l'apprentissage au lieu d'agir
       if (ST.learnMode && o.id) { const id = typeof o.id === 'function' ? o.id() : o.id; if (id) { MIDI.learnStart(id); return; } }
-      // appui précédent jamais relâché (doigt perdu) : on le relâche d'abord (sinon un bouton « tenir » resterait enfoncé)
-      if (st && st.id !== e.pointerId) { clearTimeout(lt); el.classList.remove('down'); st = null; if (o.up) o.up(e); }
       try { el.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
       st = { id: e.pointerId, x: e.clientX, y: e.clientY, long: false, moved: false };
       el.classList.add('down');
@@ -74,7 +72,6 @@ const UI = (() => {
     };
     el.addEventListener('pointerup', (e) => end(e, false));
     el.addEventListener('pointercancel', (e) => end(e, true));
-    el.addEventListener('lostpointercapture', (e) => end(e, true));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   // réglage continu : glisser (vertical par défaut), 2e doigt ou Maj = réglage fin, double tap = valeur par défaut, appui long = menu
@@ -86,8 +83,6 @@ const UI = (() => {
       if (e.button > 0) return;
       e.preventDefault(); e.stopPropagation();
       try { el.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
-      // geste précédent jamais terminé (doigt perdu par le système) : on le termine au lieu de bloquer le potard
-      if (st && st.pid !== e.pointerId && !(el.hasPointerCapture && el.hasPointerCapture(st.pid))) { clearTimeout(lt); el.classList.remove('touch'); const s0 = st; st = null; fingers = 0; if (s0.moved) CTRL.gestureEnd(); }
       fingers++;
       if (st) { st.fine = true; return; }
       const id = getId(); if (!id) return;
@@ -121,7 +116,6 @@ const UI = (() => {
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
-    el.addEventListener('lostpointercapture', (e) => { if (st && e.pointerId === st.pid) end(e); });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => { const id = getId(); if (!id) return; e.preventDefault(); CTRL.set01(id, clamp(CTRL.get01(id) - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02)), 'ui'); CTRL.gestureEnd(); }, { passive: false });
   }
@@ -321,7 +315,6 @@ const UI = (() => {
   }
   function show(tab) {
     if (!U.screens[tab]) return;
-    const prev = ST.tab; if (prev !== tab && U.screens[prev] && U.screens[prev].exit) U.screens[prev].exit();
     ST.tab = tab; for (const k in U.screens) U.screens[k].el.classList.toggle('hidden', k !== tab);
     closePop(); if (U.screens[tab] && U.screens[tab].enter) U.screens[tab].enter();
     if (typeof PAGES !== 'undefined') PAGES.fromScreen(tab);   // la page (et le SMC) suit l'écran
@@ -377,7 +370,6 @@ const UI = (() => {
     if (TB.S.midi.mode === 0) TB.S.midi.target = ST.sel;
     CTRL.applyMutes();
     if (ST.light) document.body.classList.add('leger');
-    document.body.classList.toggle('barre-bas', ST.barBas !== false);   // pages et transport en bas, comme sur le SMC-Mixer
     preload(['tab_seq_on.png', 'tab_8p_off.png', 'tab_reg_on.png', 'smc_ecr_off.png', 'smc_br_on.png', 'k_edit_on.png', 'k_mute_on.png', 'k_solo_on.png', 'k_rec_on.png', 'k_sel_on.png',
       'k_small_on.png', 'key_wide_on.png', 'pad_warm.png', 'pad_red.png', 'sq_on.png', 'sq_acc.png', 'sq_dim.png', 'sq_off.png', 'bulb_on.png', 'fader_sel.png']);
     const main = h('main', { class: 'screen' });

@@ -164,8 +164,8 @@ const PAGES = (() => {
   D.fx = {
     n: 'EFFETS', sc: 'effets',
     rows: {
-      M: row('ENVOI AUX EFFETS', () => 'ENVOI', (n) => !!TB.S.kit.pfxs[n], (n) => fire('pfxs:' + n), null, (n) => 'pfxs:' + n),
-      S: row('SOURDINE', () => 'MUTE', (n) => !!ST.userMute[n], (n) => fire('mute:' + n), null, (n) => 'mute:' + n),
+      M: row('SOURDINE', () => 'MUTE', (n) => !!ST.userMute[n], (n) => fire('mute:' + n), null, (n) => 'mute:' + n),
+      S: row('SOLO', () => 'SOLO', (n) => !!ST.solo[n], (n) => fire('solo:' + n), null, (n) => 'solo:' + n),
       R: row('MAINTENIR L’EFFET', () => 'HOLD', (n) => PFXC.isLatched(pk(n)), (n) => PFXC.latch(pk(n))),
       SEL: row('JOUER L’EFFET (TENIR)', (n) => TB.pfx.names[pk(n)], (n) => !!TB.pfx.on[pk(n)], (n) => PFXC.press(pk(n)), (n) => PFXC.release(pk(n)))
     },
@@ -177,24 +177,22 @@ const PAGES = (() => {
     }
   };
 
-  const mrow = (r) => Object.assign(r, { tap: r.down, menu: (b, n) => MORPH.menu(b, n) });
-  // ================= ■7 MORPHING (son A + son B joués ensemble, piste par piste ; le fader dose le mélange) =================
+  // ================= ■7 MORPHING (son A → son B, piste par piste) =================
   D.morph = {
     n: 'MORPHING', sc: 'pistes', layer: 'morph',
     enter() { MORPH.enter(); }, exit() { MORPH.exit(); },
-    // à l'écran : action au relâché, appui long = menu du son B (moteur au hasard, copie d'une piste, échanger, effacer) ; SMC : action à l'appui
     rows: {
-      M: mrow(row('ÉCHANGER A ⇄ B', () => 'A⇄B', (n) => MORPH.get(n) > 0.5, (n) => MORPH.swap(n))),
-      S: mrow(row('SON B AU HASARD', () => 'B ?', (n) => { const x = MORPH.get(n); return MORPH.has(n)[1] && x > 0.02 && x < 0.98; }, (n) => MORPH.randB(n))),
-      R: mrow(row('B = COPIE DE A', () => 'B=A', (n) => MORPH.has(n)[1], (n) => MORPH.capB(n))),
-      SEL: mrow(row('B = AUTRE PISTE (DÉFILE)', () => 'B←T', (n) => MORPH.has(n)[1], (n) => MORPH.copyNext(n)))
+      M: row('ÉCHANGER A ⇄ B', () => 'A⇄B', (n) => MORPH.get(n) > 0.5, (n) => MORPH.swap(n)),
+      S: row('SON B AU HASARD', () => 'B ?', (n) => { const x = MORPH.get(n); return x > 0.02 && x < 0.98; }, (n) => MORPH.randB(n)),
+      R: row('PRENDRE B', () => 'B', (n) => MORPH.has(n)[1], (n) => MORPH.capB(n)),
+      SEL: row('PRENDRE A', () => 'A', (n) => MORPH.has(n)[0], (n) => MORPH.capA(n))
     },
     vpot: { t: 'NIVEAU', l: () => 'NIVEAU', id: (n) => 'lvl:' + n },
-    fader: { t: 'MÉLANGE A / B', id: (n) => 'morph:' + n },
+    fader: { t: 'SON A → SON B', id: (n) => 'morph:' + n },
     nav: {
-      le: { l: 'TOUT SUR A', a: () => { for (let i = 0; i < 8; i++) MORPH.set(i, 0); CTRL.commitSoon(); toast('TOUTES LES PISTES : SON A SEUL'); } },
-      ri: { l: 'TOUT À 50 %', a: () => { for (let i = 0; i < 8; i++) if (MORPH.has(i)[1]) MORPH.set(i, 0.5); CTRL.commitSoon(); toast('PISTES AVEC UN SON B : A ET B ENSEMBLE'); } },
-      ff: { l: 'EFFACER LES B', on: () => [0, 1, 2, 3, 4, 5, 6, 7].some((i) => MORPH.has(i)[1]), a: () => { for (let i = 0; i < 8; i++) if (MORPH.has(i)[1]) TB.morph.clear(i); toast('SONS B EFFACÉS (ANNULER POUR LES RETROUVER)'); } }
+      le: { l: 'TOUT SUR A', a: () => { for (let i = 0; i < 8; i++) MORPH.set(i, 0); toast('TOUTES LES PISTES SUR LE SON A (FADERS : REPRISE AU PASSAGE)'); } },
+      ri: { l: 'TOUT SUR B', a: () => { for (let i = 0; i < 8; i++) if (MORPH.has(i)[1]) MORPH.set(i, 1); toast('TOUTES LES PISTES SUR LE SON B'); } },
+      ff: { l: 'GARDER LE MÉLANGE', a: () => { MORPH.exit(); for (let i = 0; i < 8; i++) MORPH.capA(i); TB.commit(); TB.save(); toast('MÉLANGE GARDÉ : IL DEVIENT LE SON A DE CHAQUE PISTE'); } }
     }
   };
 
@@ -260,8 +258,8 @@ const PAGES = (() => {
   }
   // l'écran a changé autrement (action « tab: », bouton d'un autre écran) : la page suit
   function fromScreen(tab) { if (D[cur()].sc === tab) return; const id = LIST.find((p) => D[p].sc === tab); if (id) go(id, { noShow: true, quiet: true }); }
-  // au démarrage : on revient à la page d'avant (les sons B du morphing sont gardés avec le kit)
-  function init() { let id = cur(); ST.mpage = id; enter(id); if (typeof UI !== 'undefined' && UI.show) UI.show(D[id].sc); }
+  // au démarrage : on revient à la page d'avant (sauf MORPHING, dont les sons A et B ne sont pas gardés)
+  function init() { let id = cur(); if (id === 'morph') id = 'mix'; ST.mpage = id; enter(id); if (typeof UI !== 'undefined' && UI.show) UI.show(D[id].sc); }
 
   // ================= sélection de page sur un SMC (⏪ MODE puis ■1–■8) =================
   const msel = new Map();   // appareil → { pick, t }
