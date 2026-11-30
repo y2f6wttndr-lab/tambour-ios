@@ -52,11 +52,11 @@ const tuneOfHz=(a,hz)=>{const[lo,hi]=ALG[a].rg||[200,2000];return clamp(Math.log
 // [interface] insert de chaque piste (EQ, filtre + LFO, grain, drive, compresseur, sortie) : valeurs 0..1 ou −1..1, neutres par défaut
 const FXDEF={lo:0,mid:0,mf:.5,hi:0,flt:0,res:.25,lfr:.5,lfd:0,bits:0,sr:0,drv:0,cmp:0,crel:.35,out:.5},fxDef=()=>Object.assign({},FXDEF);
 // envoi aux effets de jeu (8 pistes + retours delay/réverb), mastering, couches B du morphing : ajoutés aux anciens kits
-const mstrDef=()=>({on:1,pre:0,m0:.5,m1:.5,m2:.5,m3:.5});
+const mstrDef=()=>({on:1,pre:0,m0:.5,m1:.5,m2:.5,m3:.5}),pfxpDef=()=>({mix:.8,att:.35,hum:.5,sw:1});
 function fixKit(k){if(k&&k.v){k.v.forEach(kv=>{kv.fx=Object.assign(fxDef(),kv.fx||{});});
  const ps=Array.isArray(k.pfxs)?k.pfxs:[];k.pfxs=Array.from({length:9},(_,j)=>ps[j]==null?1:ps[j]);k.mstr=Object.assign(mstrDef(),k.mstr||{});
  k.mb=Array.from({length:NV},(_,j)=>Array.isArray(k.mb)&&k.mb[j]?k.mb[j]:null);k.mx=Array.from({length:NV},(_,j)=>Array.isArray(k.mx)?clamp(+k.mx[j]||0):0);
- k.mb.forEach(b=>{if(b)b.fx=Object.assign(fxDef(),b.fx||{});});}return k;}
+ k.mb.forEach(b=>{if(b)b.fx=Object.assign(fxDef(),b.fx||{});});k.pfxp=Object.assign(pfxpDef(),k.pfxp||{});}return k;}
 function drumDef(id,mode,filt,p){return{type:'drum',algo:AI[id],mode,filt,choke:0,poly:1,style:'',char:'',fx:fxDef(),
  p:Object.assign({tune:.5,decay:.4,p1:.5,p2:.5,click:0,punch:0,pcurve:.5,sat:0,noise:0,ndec:.3,ncol:.6,crush:0,var:0,velb:0,pan:0,cutoff:1,drive:0,send:0,level:.8},p)};}
 function synthDef(kind,root,mix){return{type:kind,root,mix:Object.assign({drive:0,send:0,level:.7},mix),p:DEFS[kind](),fx:fxDef()};}
@@ -70,7 +70,7 @@ const defKit=()=>({v:[
  bbd:{time:.45,fb:.4,tone:.5,ret:.6,mrate:.3,mdepth:.2,sync:1},rev:{size:.45,damp:.5,pre:.15,ret:.35},
  mst:{thr:.3,amt:.35,drive:.1,vol:.8},bus:{thr:.25,amt:.3},
  lfo:{rate:.45,shape:0,sync:1,dest:[0,0,0,5,0,0,0,0],depth:[0,0,0,.3,0,0,0,0]},
- pfxs:[1,1,1,1,1,1,1,1,1],mstr:mstrDef(),mb:Array(NV).fill(null),mx:Array(NV).fill(0)});
+ pfxs:[1,1,1,1,1,1,1,1,1],mstr:mstrDef(),pfxp:pfxpDef(),mb:Array(NV).fill(null),mx:Array(NV).fill(0)});
 const newStep=()=>({on:0,acc:0,rat:1,pr:0,odds:0,lk:null,nt:0,gt:1});
 const newTrack=()=>({s:Array.from({length:64},newStep),mode:0,div:0,mul:0,len:16,mute:0,grv:1});
 const newPat=()=>({t:Array.from({length:NV},newTrack),shuf:0,grv:0,galgo:0,ton:{on:0,root:0,sc:0,drums:1}});
@@ -107,7 +107,7 @@ async function loadWorklet(c){if(wkReady.get(c))return;if(!c.audioWorklet)throw 
  if(!wkReady.get(c)){try{await c.audioWorklet.addModule('data:application/javascript;charset=utf-8,'+encodeURIComponent(src));wkReady.set(c,1);}catch(e){err=e;}}
  // [interface] dernier recours : le même module en fichier (pages hébergées dont la politique de sécurité refuse blob: et data:)
  if(!wkReady.get(c)){const f=(typeof self!='undefined'&&self.TB_WORKLET_URL)||'moteur/tb-synth-module.js';try{await c.audioWorklet.addModule(f);wkReady.set(c,1);}catch(e){throw new Error('Chargement du moteur temps réel impossible : '+(err&&err.message)+' / '+e.message);}}}
-const sp=(p,v)=>p.setTargetAtTime(v,ctx.currentTime,.012);
+function sp(p,v,tc){const t=ctx.currentTime;try{if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(t);else{const x=p.value;p.cancelScheduledValues(t);p.setValueAtTime(x,t);}}catch(e){}p.setTargetAtTime(v,t,tc||.012);}
 function curve(k){const n=2048,c=new Float32Array(n),d=Math.tanh(k);for(let i=0;i<n;i++){const x=i/(n-1)*2-1;c[i]=Math.tanh(k*x)/d;}return c;}
 function mkDrive(c){const i=c.createGain(),dry=c.createGain(),pre=c.createGain(),sh=c.createWaveShaper(),wet=c.createGain(),o=c.createGain();
  sh.curve=curve(3);sh.oversample='2x';wet.gain.value=0;i.connect(dry);dry.connect(o);i.connect(pre);pre.connect(sh);sh.connect(wet);wet.connect(o);
@@ -119,7 +119,7 @@ function buildGraph(c){const g=()=>c.createGain(),sum=g(),comp=mkDyn(c),mk=g(),m
  comp.attack.value=.015;comp.release.value=.35;comp.knee.value=8;an.fftSize=1024;
  const lim=mkDyn(c,true);lim.threshold.value=-1.5;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.002;lim.release.value=.12;
  // [interface] effets de jeu (16) : bus à part ; seules les pistes envoyées (et les retours, si demandé) y passent, puis tout rejoint le master
- const fxIn=g(),pfx=new AudioWorkletNode(c,'tb-pfx',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{on:Array.from(PFX.on),x:Array.from(PFX.x),bpm:S.bpm}});fxIn.connect(pfx);pfx.connect(sum);
+ const fxIn=g(),pfx=new AudioWorkletNode(c,'tb-pfx',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{on:Array.from(PFX.on),x:Array.from(PFX.x),bpm:S.bpm,cf:pfxCfg()}});fxIn.connect(pfx);pfx.connect(sum);
  // mastering intelligent après le compresseur et le drive master ; le volume général vient ensuite (il ne fausse pas la sonie visée)
  const mst=new AudioWorkletNode(c,'tb-mst',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',processorOptions:{p:mstrParams()}});
  mst.port.onmessage=(e)=>{if(G&&G.mst===mst)MSTR.st=e.data;};
@@ -167,7 +167,7 @@ function applyParams(){if(!G)return;const K=S.kit,B=K.bbd,ms=K.mst,T=ctx.current
  const r=1+ms.amt*11;G.comp.threshold.setTargetAtTime(-ms.thr*40,T,.02);G.comp.ratio.setTargetAtTime(r,T,.02);
  sp(G.mk.gain,Math.pow(10,ms.thr*40*(1-1/r)*.45/20));G.md.set(ms.drive);sp(G.vol.gain,ms.vol*ms.vol*1.1);
  const bu=K.bus,br=1+bu.amt*7;for(const[bc,bm]of[[G.bcomp,G.bmk],[G.bcompF,G.bmkF]]){bc.threshold.setTargetAtTime(-bu.thr*36,T,.02);bc.ratio.setTargetAtTime(br,T,.02);sp(bm.gain,Math.pow(10,bu.thr*36*(1-1/br)*.4/20));}
- postMst();
+ postMst();postPfxCfg();
  G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);}
 // latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', pour les machines qui craquent)
 const LATK='tambour5.latence';function latPref(){try{return localStorage.getItem(LATK)||'min';}catch(e){return'min';}}
@@ -179,16 +179,17 @@ async function init(){if(LIVE)return TB;const AC=window.AudioContext||window.web
 function mkNode(i,events){const kv=S.kit.v[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[]}});
  n.connect(G.V[i].inp);n._kind=kv.type;if(!O)nodes[i]=n;return n;}
 // [modules] un module « player » (échantillons) reçoit les messages des notes au lieu du worklet, aussi pendant un rendu hors ligne
-function post(i,m){if(quietP)return;if(m&&S.kit.mb[i]&&(m.y=='on'||m.y=='off'||m.y=='all'||m.y=='sus'||m.y=='pb'))routeB(i,m);const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n)n.port.postMessage(m);}
+function post(i,m){if(quietP)return;if(m&&S.kit.mb[i]&&((m.y=='on'&&S.kit.mx[i]>.01)||m.y=='off'||m.y=='all'||m.y=='sus'||m.y=='pb'))routeB(i,m);const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n)n.port.postMessage(m);}
 
 /* ============================ MORPHING : son B joué en même temps que le son A ============================ */
 // S.kit.mb[i] : son B de la piste (n'importe quel moteur du worklet ou la batterie), déclenché par les mêmes notes que le son A ;
-// S.kit.mx[i] : dosage A/B à puissance constante (0 = A seul, 0,5 = les deux, 1 = B seul) ; niveaux A et B rapprochés automatiquement.
+// S.kit.mx[i] : dosage A/B (loi −4,5 dB : 0 = A seul, 0,5 = les deux, 1 = B seul) ; niveaux A et B rapprochés automatiquement.
+// Le son B n'est déclenché qu'au-dessus de 1 % (aucun calcul en trop quand le fader est sur A) ; sa polyphonie est limitée à 4 voix.
 function typesB(){const L=['drum','voix','fm','animal','nappe'];for(const id in MODS)if(!MODS[id].player&&MODS[id].dsp)L.push(id);return L;}
 const lvlOf=kv=>kv?(kv.type=='drum'?(kv.p.level==null?.8:kv.p.level):(kv.mix&&kv.mix.level!=null?kv.mix.level:.7)):.7;
 function morphGains(i){if(!G)return;const V=G.V[i],B=S.kit.mb[i],x=B?clamp(S.kit.mx[i]||0):0;
- const la=Math.max(.05,lvlOf(S.kit.v[i])),lf=B?clamp(Math.pow(lvlOf(B)/la,2),.05,6):0,a=B?Math.cos(x*Math.PI/2):1,b=B?Math.sin(x*Math.PI/2)*lf:0;
- if(O){V.xA.gain.value=a;V.xB.gain.value=b;}else{sp(V.xA.gain,a);sp(V.xB.gain,b);}}
+ const la=Math.max(.05,lvlOf(S.kit.v[i])),lf=B?clamp(Math.pow(lvlOf(B)/la,2),.05,4):0,a=B?Math.pow(Math.cos(x*Math.PI/2),1.5):1,b=B?Math.pow(Math.sin(x*Math.PI/2),1.5)*lf:0;
+ if(O){V.xA.gain.value=a;V.xB.gain.value=b;}else{sp(V.xA.gain,a,.03);sp(V.xB.gain,b,.03);}}
 const rootA=i=>KIND[i]=='drum'?60:(S.kit.v[i].root||60);
 function postB(i,m){if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.evB[i].push(m);return;}const n=nodesB[i];if(n)n.port.postMessage(m);}
 function routeB(i,m){const B=S.kit.mb[i];if(!B||!ctx)return;const rel=m.n!=null?m.n-rootA(i):0;
@@ -201,11 +202,15 @@ function drumHitB(v,t,vel,nt){const B=S.kit.mb[v],P={algo:B.algo,mode:B.mode,nt:
  g.gain.value=clamp(vel,0,1.5);src.connect(g);g.connect(G.V[v].inB);src.start(t);
  const cur=G.V[v].curB,poly=Math.max(1,B.poly|0);while(cur.length>=poly){const c=cur.shift();c.g.gain.setTargetAtTime(0,t,.004);try{c.src.stop(t+.04)}catch(e){}}
  cur.push({src,g});src.onended=()=>{const k=cur.findIndex(x=>x.src===src);if(k>=0)cur.splice(k,1);};}
-function mkNodeB(i,events){const B=S.kit.mb[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:B.type,params:clone(B.p),events:events||[]}});
+const paramsB=B=>{const p=clone(B.p);if(!(p.poly<=4))p.poly=4;return p;};
+function mkNodeB(i,events){const B=S.kit.mb[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:B.type,params:paramsB(B),events:events||[]}});
  n.connect(G.V[i].inB);n._kind=B.type;if(!O)nodesB[i]=n;return n;}
 function syncNodeB(i){if(!ctx||O||!LIVE||G!==LIVE)return;const B=S.kit.mb[i],n=nodesB[i],wk=!!(B&&B.type!='drum');
  if(n&&(!wk||n._kind!==B.type)){try{n.port.postMessage({y:'all'});n.disconnect();}catch(e){}nodesB[i]=null;}
- if(wk){if(!nodesB[i])mkNodeB(i);else nodesB[i].port.postMessage({y:'P',p:clone(B.p)});}morphGains(i);}
+ if(wk){if(!nodesB[i])mkNodeB(i);else nodesB[i].port.postMessage({y:'P',p:paramsB(B)});}
+ // batterie B : son préparé tout de suite (sinon le 1er coup le calculerait pendant la lecture)
+ if(B&&B.type=='drum')setTimeout(()=>{const b=S.kit.mb[i];if(!b||b.type!='drum'||!ctx)return;const P={algo:b.algo,mode:b.mode,nt:0,q:S.quant};for(const k of RK)P[k]=clamp(b.p[k]);try{getBuf(i+NV,P,false);}catch(e){}},0);
+ morphGains(i);}
 function setB(i,o){if(o&&!typesB().includes(o.type))return false;const was=S.kit.mb[i];S.kit.mb[i]=o?clone(o):null;if(S.kit.mb[i])S.kit.mb[i].fx=Object.assign(fxDef(),S.kit.mb[i].fx||{});
  if(!o)S.kit.mx[i]=0;else if(!was&&!(S.kit.mx[i]>0))S.kit.mx[i]=.5;syncNodeB(i);emit({type:'kit',v:i});return true;}
 function setMorphX(i,x){S.kit.mx[i]=clamp(x);morphGains(i);}
@@ -248,7 +253,7 @@ function getBuf(v,P,async){const id=ALG[P.algo].id,noisy=!['fold','wt','simple',
  if(async&&WK&&!O){const L=LAST.get(v);if(L){if(!PEND.has(key)){PEND.add(key);WK.postMessage({key,v,P,sr:SR});}return{b:L.b,r:Math.pow(2,((P.nt||0)-L.nt)/12)};}}
  return{b:putBuf(key,v,P.nt||0,DSP.render(P,SR),SR),r:1};}
 const VAR=[[0,0,0],[.6,.4,-.08],[-.5,-.3,.05],[.25,-.5,-.12]];
-function drumHit(v,t,vel,lk,nt=0){const kv=S.kit.v[v];if(S.kit.mb[v]&&ctx)hitB(v,Math.max(t,ctx.currentTime),vel,nt);
+function drumHit(v,t,vel,lk,nt=0){const kv=S.kit.v[v];if(S.kit.mb[v]&&ctx&&S.kit.mx[v]>.01)hitB(v,Math.max(t,ctx.currentTime),vel,nt);
  if(kv.type!='drum'){const pl=playerOf(v);t=Math.max(t,ctx.currentTime);if(pl)pl.hit(v,t,vel,nt,API);emit({t,type:'hit',v});return;}
  const L=S.kit.lfo,P={algo:kv.algo,mode:kv.mode,nt,q:S.quant};
  for(const k of RK){let x=(lk&&lk[k]!=null)?lk[k]:kv.p[k];const di=DPN.indexOf(k);if(di>=0&&L.dest[v]==di+1)x+=lfoVal(t)*L.depth[v]*.5;P[k]=clamp(x);}
@@ -349,7 +354,7 @@ function swapPat(k){bankFix();if(S.slot>=0)S.bank[S.slot]=clone(S.pat);const src
 function loadSlot(k,go){bankFix();if(playing){pend=k;emit({type:'slot',k,pend:1});return;}swapPat(k);if(go)play();}
 function nextBar(){const q=master.tick%16;return master.next+(q?16-q:0)*base16();}
 function onCycle(t){master.cyc++;const kv=S.kit.v[4];if(kv.p.lang>0&&kv.p.loop>0&&master.cyc%kv.p.loop==0)post(4,{y:'syl',i:0,t});}
-function sched(hz){hz=hz==null?ctx.currentTime+.12:hz;
+function sched(hz){hz=hz==null?ctx.currentTime+.12:hz;if(!O)postPfxCfg();
  if(pend>=0){const tb=nextBar();if(tb<hz){schedTo(tb);const k=pend;pend=-1;swapPat(k);trk.forEach(r=>{r.tick=0;r.next=tb;r.lk=null});master.c0=master.tick;master.cyc=0;emit({type:'slot',k,t:tb});}}
  schedTo(hz);}
 function schedTo(hz){
@@ -363,7 +368,9 @@ function prime(){for(let v=0;v<4;v++){if(LAST.has(v)||S.kit.v[v].type!='drum')co
 async function play(){await init();if(playing)stop();prime();begin(ctx.currentTime+.08);playing=1;timer=setInterval(()=>sched(),20);sched();postClk();}
 function stop(){playing=0;clearInterval(timer);timer=null;allOff();curLock.fill(null);if(pend>=0){const k=pend;pend=-1;swapPat(k);}postClk();}
 // [interface] tempo et origine de la grille pour les effets calés sur le tempo (effets de jeu, LFO des inserts)
-function postClk(){if(!G||O||!ctx)return;const run=playing?1:0,t0=run?master.next-master.tick*base16():ctx.currentTime,m={y:'clk',bpm:S.bpm,t0,run};
+const pfxCfg=()=>Object.assign(pfxpDef(),S.kit.pfxp||{},{shuf:S.pat.shuf||0});let pfxSig='';
+function postPfxCfg(){if(!G||!G.pfx)return;const c=pfxCfg(),s=JSON.stringify(c);if(G===LIVE&&s===pfxSig)return;if(G===LIVE)pfxSig=s;G.pfx.port.postMessage({y:'cfg',cf:c});}
+function postClk(){if(!G||O||!ctx)return;const run=playing?1:0,t0=run?master.next-master.tick*base16():ctx.currentTime,m={y:'clk',bpm:S.bpm,t0,run,shuf:S.pat.shuf||0};
  if(G.pfx)G.pfx.port.postMessage(m);for(const V of G.V)if(V.ins)V.ins.port.postMessage(m);}
 function resyncTrack(i){if(!playing)return;const T=S.pat.t[i],r=trk[i],k=DIVS[T.div]/MULS[T.mul],p=master.tick-master.c0;r.tick=Math.max(0,Math.ceil(p/k-1e-6));r.next=master.next+(r.tick*k-p)*base16();}
 function setBpm(b){S.bpm=clamp(b,20,420);applyParams();postClk();}

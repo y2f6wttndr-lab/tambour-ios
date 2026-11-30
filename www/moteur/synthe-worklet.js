@@ -476,12 +476,15 @@ class TBDyn extends AudioWorkletProcessor{
   if(!I||!I.length){if(this.e<.01){oL.fill(0);if(O[1])oR.fill(0);return true;}}
   const L=I&&I[0]?I[0]:null,R=I&&I[1]?I[1]:L,th=P.threshold[0],kn=P.knee[0],ra=Math.max(1,P.ratio[0]);
   const at=Math.exp(-1/(Math.max(5e-5,P.attack[0])*sampleRate)),rl=Math.exp(-1/(Math.max(1e-3,P.release[0])*sampleRate));
-  const mk=Math.pow(10,.5*TBDyn.gr(0,th,kn,ra)/20);let e=this.e,mx=0;
-  for(let i=0;i<n;i++){const a=L?L[i]:0,b=R?R[i]:0,x=Math.max(a<0?-a:a,b<0?-b:b),xd=x>1e-6?20*Math.log10(x):-120,t=TBDyn.gr(xd,th,kn,ra);
-   e=t>e?at*e+(1-at)*t:rl*e+(1-rl)*t;if(e>mx)mx=e;const g=Math.pow(10,-e/20)*mk;let y=a*g,z=b*g;
+  // détection par blocs de 8 échantillons (crête du bloc), gain interpolé : 8 fois moins de log/pow, même comportement
+  const mk=Math.pow(10,.5*TBDyn.gr(0,th,kn,ra)/20),at8=Math.pow(at,8),rl8=Math.pow(rl,8);let e=this.e,mx=0,g0=this.g0==null?Math.pow(10,-e/20)*mk:this.g0,g1=g0;
+  for(let i=0;i<n;i++){const a=L?L[i]:0,b=R?R[i]:0;
+   if((i&7)===0){let x=0;for(let j=i;j<i+8&&j<n;j++){const u=L?(L[j]<0?-L[j]:L[j]):0,v=R?(R[j]<0?-R[j]:R[j]):0;if(u>x)x=u;if(v>x)x=v;}
+    const xd=x>1e-6?20*Math.log10(x):-120,t=TBDyn.gr(xd,th,kn,ra);e=t>e?at8*e+(1-at8)*t:rl8*e+(1-rl8)*t;if(e>mx)mx=e;g0=g1;g1=Math.pow(10,-e/20)*mk;}
+   const g=g0+(g1-g0)*((i&7)+1)/8;let y=a*g,z=b*g;
    if(this.clip){const c=.89,w=1-c;if(y>c)y=c+w*Math.tanh((y-c)/w);else if(y<-c)y=-c-w*Math.tanh((-y-c)/w);if(z>c)z=c+w*Math.tanh((z-c)/w);else if(z<-c)z=-c-w*Math.tanh((-z-c)/w);}
    oL[i]=y;if(O[1])oR[i]=z;}
-  this.e=e;this.red=mx;return true;}}
+  this.e=e;this.g0=g1;this.red=mx;return true;}}
 registerProcessor('tb-dyn',TBDyn);
 /* =========================== OUTILS DE FILTRAGE (insert de piste et effets de jeu) =========================== */
 // biquad RBJ : 0 = plateau grave, 1 = cloche, 2 = plateau aigu → [b0, b1, b2, a1, a2]
@@ -550,7 +553,10 @@ registerProcessor('tb-ins',TBIns);
  * STUTTER, CUTTER, TEMPO DELAY et DUB suivent le tempo (et la grille du séquenceur pendant la lecture).
  * REVERB (réseau de 8 lignes à rétroaction, diffusion d'entrée, amortissement), DUB et TEMPO DELAY gardent leur queue.
  * GATE : vrai gate à seuil (x = seuil de −54 à −8 dB, hystérésis 6 dB, attaque 0,3 ms, maintien 25 ms, relâche 160 → 40 ms).
- * Un effet arrêté ne calcule rien (sauf l'historique de STUTTER/REVERSE et les queues). L'ordre de traitement va de 0 à 15. */
+ * Un effet arrêté ne calcule rien (sauf l'historique de STUTTER/REVERSE et les queues). L'ordre de traitement va de 0 à 15.
+ * Jeu « humain » (réglages communs, message cfg) : MIX = dosage sec/mouillé de tous les effets ; DOUCEUR = durée d'entrée (8 → 260 ms)
+ * et de sortie (×1,6), en courbe douce ; HUMAIN = glissé du doigt plus long, légère dérive des effets continus, bords adoucis,
+ * répétitions du STUTTER qui s'estompent, CUTTER qui respire (durée et profondeur variables) ; GROOVE = la grille suit le shuffle du séquenceur. */
 const VOW=[[730,1090,2440],[530,1840,2480],[270,2290,3010],[570,840,2410],[300,870,2240]];
 const PFXCONT=[1,1,1,0,1,0,1,1,1,1,0,1,1,0,0,1],PFXTAIL=[0,0,1,0,0,0,0,0,0,0,0,0,0,1,1,0];
 const LN2=Math.log(2),lch=(u)=>{const a=u<0?-u:u;return a+Math.log1p(Math.exp(-2*a))-LN2;};   // primitive de tanh (anti-repliement)
@@ -568,6 +574,7 @@ class FDN{constructor(){const s=SR/44100,L=[1031,1327,1523,1801,2069,2297,2503,2
 class TBPfx extends AudioWorkletProcessor{
  constructor(o){super();const op=(o&&o.processorOptions)||{};this.on=new Float32Array(16);this.x=new Float32Array(16).fill(.5);this.xs=new Float32Array(16).fill(.5);this.a=new Float32Array(16);this.live=new Float32Array(16);this.qz=new Float32Array(16);
   this.bpm=op.bpm||120;this.t0=op.t0||0;this.run=op.run|0;this.n=0;this.da=1/(.008*SR);
+  this.cf={mix:.8,att:.35,hum:.5,sw:1,shuf:0};if(op.cf)Object.assign(this.cf,op.cf);this.dr=new Float32Array(16);this.drv=new Float32Array(16);this.ct=0;
   if(op.on)for(let k=0;k<16;k++){this.on[k]=op.on[k]?1:0;this.a[k]=this.on[k];}if(op.x)for(let k=0;k<16;k++)this.x[k]=this.xs[k]=op.x[k];
   const H=1<<18;this.H=H;this.sh=[new Float32Array(H),new Float32Array(H)];this.rh=[new Float32Array(H),new Float32Array(H)];
   this.cr={ph:0,l:0,r:0};this.ps=[new Dly(8192),new Dly(8192)];this.pp=0;
@@ -578,10 +585,15 @@ class TBPfx extends AudioWorkletProcessor{
   this.db=[new Dly(1<<17),new Dly(1<<17)];this.dt=0;this.dlp=[0,0];this.dhp=[0,0];this.tdl=[new Dly(1<<17),new Dly(1<<17)];this.tdt=0;
   this.port.onmessage=(e)=>{const m=e.data;
    if(m.y=='fx'){if(m.x!=null)this.x[m.k]=m.x;if(m.on!=null){const was=this.on[m.k];this.on[m.k]=m.on?1:0;if(m.on&&!was)this.engage(m.k);}}
-   else if(m.y=='clk'){this.bpm=m.bpm;this.t0=m.t0;this.run=m.run|0;}
+   else if(m.y=='clk'){this.bpm=m.bpm;this.t0=m.t0;this.run=m.run|0;if(m.shuf!=null)this.cf.shuf=m.shuf;}
+   else if(m.y=='cfg')Object.assign(this.cf,m.cf);
    else if(m.y=='kill')this.on.fill(0);};}
- // position sur la grille (en doubles croches) d'un échantillon absolu
- g16(s){return(currentTime+(s-this.n)/SR-this.t0)*this.bpm/15;}
+ // position sur la grille (en doubles croches) d'un échantillon absolu ; avec GROOVE, la grille suit le shuffle du séquenceur
+ // (les doubles croches impaires arrivent en retard de shuffle × ½ pas, comme les notes)
+ g16(s){const p=(currentTime+(s-this.n)/SR-this.t0)*this.bpm/15,w=this.cf.sw?this.cf.shuf*.5:0;if(w<=0)return p;
+  const m=Math.floor(p/2)*2,f=p-m,c=1+w;return m+(f<c?f/c:1+(f-c)/(1-w));}
+ // hasard reproductible pour un numéro (cycle, répétition) : −1..1
+ hz(k){const x=Math.sin(k*12.9898+78.233)*43758.5453;return(x-Math.floor(x))*2-1;}
  // une queue s'arrête après un silence plus long que son plus grand retard (sinon on la couperait entre deux échos)
  quiet(k,tg,a,q,n,lim){if(tg===0&&a===0&&q){this.qz[k]+=n;if(this.qz[k]>lim)this.live[k]=0;}else this.qz[k]=0;}
  // un effet qui démarre part de la position du doigt (pas de balayage depuis l'ancienne valeur)
@@ -589,14 +601,18 @@ class TBPfx extends AudioWorkletProcessor{
  process(ins,outs){const I=ins[0],O=outs[0],L=O[0],R=O[1]||O[0],n=L.length,H=this.H,M=H-1;
   const iL=I&&I[0]?I[0]:null,iR=I&&I[1]?I[1]:iL;
   if(iL)for(let i=0;i<n;i++){L[i]=iL[i];R[i]=iR[i];}else{L.fill(0);if(O[1])R.fill(0);}
-  if(!this.A||this.A.length<n)this.A=new Float32Array(n);const A=this.A,da=this.da,s0=this.n,xa=1-Math.exp(-n/(.02*SR));let any=false;
+  if(!this.A||this.A.length<n)this.A=new Float32Array(n);const A=this.A,s0=this.n,cf=this.cf,hum=cf.hum,mix=cf.mix;let any=false;
+  const ta=.008+cf.att*.25,du=1/(ta*SR),dd=1/(ta*1.6*SR),xa=1-Math.exp(-n/((.02+hum*.1)*SR));
+  // dérive lente des réglages continus (HUMAIN) : marche au hasard filtrée, ±1,5 % au plus
+  this.ct+=n;const dc=1-Math.exp(-n/(.6*SR));
   for(let k=0;k<16;k++){
    let a=this.a[k];const tg=this.on[k],tail=PFXTAIL[k];
    // arrêté et sans queue : aucun calcul (STUTTER et REVERSE gardent leur historique)
    if(a===0&&tg===0&&k!=3&&k!=5&&!(tail&&this.live[k]>0))continue;
-   for(let i=0;i<n;i++){a+=a<tg?Math.min(da,tg-a):-Math.min(da,a-tg);A[i]=a;}this.a[k]=a;
+   for(let i=0;i<n;i++){a+=a<tg?Math.min(du,tg-a):-Math.min(dd,a-tg);A[i]=a*a*(3-2*a)*mix;}this.a[k]=a;
    if(tail){if(tg>0||a>0){this.live[k]=SR*12;this.qz[k]=0;}else this.live[k]-=n;}
-   const x=this.x[k];let xs=x;if(PFXCONT[k]){xs=this.xs[k]+(x-this.xs[k])*xa;this.xs[k]=xs;}else this.xs[k]=x;
+   const x=this.x[k];let xs=x;if(PFXCONT[k]){xs=this.xs[k]+(x-this.xs[k])*xa;this.xs[k]=xs;
+    if(hum>0&&k!==7&&k!==15){this.drv[k]+=(Math.random()*2-1-this.drv[k])*dc;this.dr[k]+=(this.drv[k]-this.dr[k])*dc;xs=Math.max(0,Math.min(1,xs+this.dr[k]*.015*hum));}}else this.xs[k]=x;
    any=true;
    switch(k){
     case 0:{// CRUSH : glisser vers le haut = moins d'échantillons et de bits
@@ -615,10 +631,12 @@ class TBPfx extends AudioWorkletProcessor{
      const T=this.sh;for(let i=0;i<n;i++){T[0][(s0+i)&M]=L[i];T[1][(s0+i)&M]=R[i];}
      if(a===0&&tg===0)break;
      const LEN=[8,4,2,1,.5,.25],idx=Math.min(5,Math.floor(x*6)),len=LEN[idx],Ls=Math.max(32,Math.round(len*15/this.bpm*SR)),S=this.st;
-     if(S.k!==idx||S.L!==Ls){const g=this.g16(s0),start=Math.floor(g/len)*len,ss=s0-Math.round((g-start)*15/this.bpm*SR);S.s0=Math.max(s0-H+Ls+n,ss);S.L=Ls;S.k=idx;}
-     const F=Math.min(96,Ls>>2);
-     for(let i=0;i<n;i++){const s=s0+i,w=A[i];if(s<S.s0+S.L)continue;const off=(s-S.s0)%S.L,src=S.s0+off;let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
-      const y0=T[0][src&M]*g,y1=T[1][src&M]*g;L[i]+=(y0-L[i])*w;R[i]+=(y1-R[i])*w;}break;}
+     // nouvelle longueur : prise au début (ou à la fin de la répétition en cours), pas au milieu d'une tranche → pas de saccade
+     const fresh=S.k<0||!(tg>0&&a>0);
+     if((S.k!==idx||S.L!==Ls)&&(fresh||((s0-S.s0)%S.L)<n||(s0-S.s0)<S.L)){const g=this.g16(s0),start=Math.floor(g/len)*len,ss=s0-Math.round((g-start)*15/this.bpm*SR);S.s0=Math.max(s0-H+Ls+n,ss);S.L=Ls;S.k=idx;}
+     const F=Math.min(96+Math.round(hum*600),S.L>>2),dk=1-hum*.1;
+     for(let i=0;i<n;i++){const s=s0+i,w=A[i];if(s<S.s0+S.L)continue;const d=s-S.s0,rep=Math.floor(d/S.L),off=d-rep*S.L,src=S.s0+off;let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
+      g*=Math.max(.45,Math.pow(dk,rep));const y0=T[0][src&M]*g,y1=T[1][src&M]*g;L[i]+=(y0-L[i])*w;R[i]+=(y1-R[i])*w;}break;}
     case 4:{// FILTER : milieu = neutre, haut = passe-haut, bas = passe-bas (4 pôles, résonance sur le 2e étage)
      const d=(xs-.5)*2,m=Math.abs(d)<.04?0:(Math.abs(d)-.04)/.96,hp=d>0,f=hp?20*Math.pow(500,m):20000*Math.pow(90/20000,m),q=.9+m*2.6,mm=Math.min(1,m*25);
      for(let ch=0;ch<2;ch++){this.fl[ch].set(f,.6);this.fl2[ch].set(f,q);}
@@ -627,7 +645,7 @@ class TBPfx extends AudioWorkletProcessor{
      const T=this.rh;for(let i=0;i<n;i++){T[0][(s0+i)&M]=L[i];T[1][(s0+i)&M]=R[i];}
      if(a===0&&tg===0)break;
      const len=Math.pow(2,x*4),Ls=Math.max(64,Math.min(H>>1,Math.round(len*15/this.bpm*SR))),S=this.rs;if(S.s0<0){S.s0=s0;S.L=Ls;}
-     for(let i=0;i<n;i++){const s=s0+i;if(s>=S.s0+S.L){S.s0=s;S.L=Ls;}const off=s-S.s0,src=S.s0-1-off,F=Math.min(240,S.L>>2);let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
+     for(let i=0;i<n;i++){const s=s0+i;if(s>=S.s0+S.L){S.s0=s;S.L=Ls;}const off=s-S.s0,src=S.s0-1-off,F=Math.min(240+Math.round(hum*900),S.L>>2);let g=1;if(off<F)g=off/F;else if(off>S.L-F)g=(S.L-off)/F;
       const w=A[i];L[i]+=(T[0][src&M]*g-L[i])*w;R[i]+=(T[1][src&M]*g-R[i])*w;}break;}
     case 6:{// DIRTY : saturation tanh sans repliement (ADAA), adoucie par un passe-bas qui descend avec le drive
      const g=1+xs*39,k2=.2+.4/Math.sqrt(g),tc=1-Math.exp(-2*Math.PI*(14000-xs*8000)/SR),D=this.dir;
@@ -641,8 +659,8 @@ class TBPfx extends AudioWorkletProcessor{
     case 9:{// RING : modulation en anneau (glisser vers le haut = plus rapide)
      const f=30*Math.pow(2000/30,xs),dp=2*Math.PI*f/SR;for(let i=0;i<n;i++){this.rg+=dp;if(this.rg>6.283185307)this.rg-=6.283185307;const m=Math.sin(this.rg),w=A[i];L[i]+=(L[i]*m-L[i])*w;R[i]+=(R[i]*m-R[i])*w;}break;}
     case 10:{// CUTTER : coupe en rythme (1 mesure → 1/64)
-     const LEN=[16,8,4,2,1,.5,.25],len=LEN[Math.min(6,Math.floor(x*7))],c=1-Math.exp(-1/(.0015*SR));
-     for(let i=0;i<n;i++){const g=this.g16(s0+i)/len,o=(g-Math.floor(g))<.5?1:0;this.cg+=(o-this.cg)*c;const m=1-A[i]+A[i]*this.cg;L[i]*=m;R[i]*=m;}break;}
+     const LEN=[16,8,4,2,1,.5,.25],len=LEN[Math.min(6,Math.floor(x*7))],c=1-Math.exp(-1/((.0015+hum*.012)*SR)),fl=hum*.18;
+     for(let i=0;i<n;i++){const g=this.g16(s0+i)/len,cy=Math.floor(g),du=.5+hum*.12*this.hz(cy),o=(g-cy)<du?1:fl*(.5+.5*this.hz(cy+.5));this.cg+=(o-this.cg)*c;const m=1-A[i]+A[i]*this.cg;L[i]*=m;R[i]*=m;}break;}
     case 11:{// TALKBOX : voyelles a → e → i → o → u
      const v=xs*4,i0=Math.min(3,Math.floor(v)),fr=v-i0,F=[0,1,2].map((j)=>VOW[i0][j]+(VOW[i0+1][j]-VOW[i0][j])*fr),G=[1,.65,.4];
      for(let ch=0;ch<2;ch++)this.tk[ch].forEach((f,j)=>f.set(F[j],7+j*3));
@@ -684,6 +702,7 @@ registerProcessor('tb-pfx',TBPfx);
  *  3. saturation douce (tanh sans repliement) ; 4. image stéréo (graves en mono sous une fréquence, largeur au-dessus) ;
  *  5. gain automatique vers la sonie visée (≈2,5 s, ±12 dB) ; 6. limiteur à anticipation de 1,5 ms (plafond en dBFS, sans clic).
  * Le moteur calcule les réglages à partir du préréglage et de ses 4 macros ; les mesures repartent 10 fois par seconde.
+ * Économe : la colle est calculée tous les 8 échantillons (gain interpolé), la saturation est polynomiale (pas d'exp/log).
  * Latence fixe de 1,5 ms, que le mastering soit en marche ou non (aucun saut quand on l'allume). */
 class Bq{constructor(){this.b0=1;this.b1=0;this.b2=0;this.a1=0;this.a2=0;this.z1=0;this.z2=0;}
  set(c){this.b0=c[0];this.b1=c[1];this.b2=c[2];this.a1=c[3];this.a2=c[4];}
@@ -720,7 +739,7 @@ class TBMst extends AudioWorkletProcessor{
    if(this.slpf!==p.mono){this.slpf=p.mono;this.slp.set(Math.max(20,p.mono),.6);}
   }
   const hpc=1-Math.exp(-2*Math.PI*Math.max(20,p.schp)/SR),rc=1-Math.exp(-1/(.006*SR)),th=p.thr,kn=p.kn,ra=Math.max(1,p.ra);
-  const at=Math.exp(-1/(Math.max(1e-4,p.at)*SR)),rl=Math.exp(-1/(Math.max(.01,p.rl)*SR)),dg=1+p.drv*6,dn=1/Math.tanh(dg);
+  const at=Math.exp(-1/(Math.max(1e-4,p.at)*SR)),rl=Math.exp(-1/(Math.max(.01,p.rl)*SR)),at8=Math.pow(at,8),rl8=Math.pow(rl,8),dg=1+p.drv*6;let cg0=this.cg1==null?1:this.cg1,cg1=cg0;
   const ceil=Math.pow(10,p.ceil/20),lrc=1-Math.exp(-1/(Math.max(.01,p.lrl)*SR)),mA=p.monoA,wd=p.wid;
   const ag0=this.agl,ag1=Math.pow(10,this.ag/20);this.agl=ag1;
   let w=this.w,e=this.e,rms=this.rms,env=this.env,bs=this.bs,bi=this.bi,di=this.di,grm=this.grm,lrm=this.lrm;
@@ -735,12 +754,10 @@ class TBMst extends AudioWorkletProcessor{
    for(let b=0;b<4;b++){l=eqL[b].run(l);r=eqR[b].run(r);}
    // colle : détection RMS (5 ms) sur le mono filtré, genou doux, attaque/relâche en dB, mélange parallèle
    const sm=(l+r)*.5;this.hpz+=(sm-this.hpz)*hpc;const sh=sm-this.hpz;rms+=(sh*sh-rms)*rc;
-   const xd=rms>1e-12?10*Math.log10(rms)+3:-120,t=TBDyn.gr(xd,th,kn,ra);e=t>e?at*e+(1-at)*t:rl*e+(1-rl)*t;if(e>grm)grm=e;
-   const cg=1-p.cmix+p.cmix*Math.pow(10,-e/20);l*=cg;r*=cg;
-   // saturation douce (tanh, anti-repliement du 1er ordre)
-   if(p.smix>0&&p.drv>0){const ul=l*dg,ur=r*dg,u0=this.su[0],u1=this.su[1],a=ul-u0,b=ur-u1;
-    const yl=(a<1e-5&&a>-1e-5)?Math.tanh((ul+u0)*.5):(lch(ul)-lch(u0))/a,yr=(b<1e-5&&b>-1e-5)?Math.tanh((ur+u1)*.5):(lch(ur)-lch(u1))/b;
-    this.su[0]=ul;this.su[1]=ur;l+=(yl*dn/dg*1.0-l)*p.smix;r+=(yr*dn/dg*1.0-r)*p.smix;}
+   if((i&7)===0){const xd=rms>1e-12?10*Math.log10(rms)+3:-120,t=TBDyn.gr(xd,th,kn,ra);e=t>e?at8*e+(1-at8)*t:rl8*e+(1-rl8)*t;if(e>grm)grm=e;cg0=cg1;cg1=1-p.cmix+p.cmix*Math.pow(10,-e/20);}
+   const cg=cg0+(cg1-cg0)*((i&7)+1)/8;l*=cg;r*=cg;
+   // saturation douce (courbe cubique, gain unité pour les petits signaux)
+   if(p.smix>0&&p.drv>0){const ul=l*dg,ur=r*dg,yl=ul>1.5?1:ul<-1.5?-1:ul-.1481481*ul*ul*ul,yr=ur>1.5?1:ur<-1.5?-1:ur-.1481481*ur*ur*ur;l+=(yl/dg-l)*p.smix;r+=(yr/dg-r)*p.smix;}
    // image : graves en mono, largeur au-dessus
    const M=(l+r)*.5,S=(l-r)*.5;this.slp.run(S);const Sl=this.slp.lp,S2=Sl*(1-mA)+(S-Sl)*wd;l=M+S2;r=M-S2;
    // sonie (pondération K) mesurée avant le gain automatique
@@ -754,7 +771,7 @@ class TBMst extends AudioWorkletProcessor{
    oL[i]=xl+(ol-xl)*w;if(O[1])oR[i]=xr+(or-xr)*w;
   }
   if((bi===0)){let s=0;for(let k=0;k<LA;k++)s+=box[k];bs=s;}
-  this.w=w;this.e=e;this.rms=rms;this.env=env;this.bs=bs;this.bi=bi;this.di=di;this.grm=grm;this.lrm=lrm;
+  this.w=w;this.e=e;this.cg1=cg1;this.rms=rms;this.env=env;this.bs=bs;this.bi=bi;this.di=di;this.grm=grm;this.lrm=lrm;
   if(w>0||tw>0){
    // énergies lentes des bandes, sonie (≈1,5 s), gain automatique (≈2,5 s, ±12 dB, figé dans le silence)
    const bc=1-Math.exp(-n/(2*SR)),inms=inacc/n;

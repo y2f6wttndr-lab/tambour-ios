@@ -99,6 +99,9 @@ const PARAMS = (() => {
   }
   // envoi aux effets de jeu (STRAWBERRY / VANILLA) : 8 pistes + retours delay/réverb
   for (let k = 0; k < 9; k++) FX['pfxs.' + k] = en(['DIRECT', 'EFFETS'], k < 8 ? 'ENVOI FX T' + (k + 1) : 'ENVOI FX RETOURS');
+  // jeu des effets de jeu : dosage sec/mouillé, douceur d'entrée/sortie, humanisation, grille qui suit le shuffle
+  Object.assign(FX, { 'pfxp.mix': Object.assign(lin(0, 1, 'MIX', pct), { def: 0.8 }), 'pfxp.att': Object.assign(lin(0, 1, 'DOUCEUR', (x) => Math.round((0.008 + x * 0.25) * 1000) + ' ms'), { def: 0.35 }),
+    'pfxp.hum': Object.assign(lin(0, 1, 'HUMAIN', pct), { def: 0.5 }), 'pfxp.sw': en(['DROIT', 'SHUFFLE'], 'GROOVE') });
   // ---- insert de chaque piste (touche R du SMC, FX de la tranche) : EQ → filtre + LFO → grain → drive → compresseur → sortie ----
   const db18 = (x) => (x > 0.005 ? '+' : '') + (Math.abs(x) < 0.005 ? '0' : (x * 18).toFixed(1)) + ' dB';
   const LFDL = ['1/16', '1/8', '1/4', '1/2', '1 MES.', '2 MES.', '4 MES.'];
@@ -167,7 +170,8 @@ const PARAMS = (() => {
     { n: 'DELAY BBD', k: ['bbd.time', 'bbd.fb', 'bbd.tone', 'bbd.ret', 'bbd.mrate', 'bbd.mdepth', 'bbd.sync', null] },
     { n: 'RÉVERB · MASTER', k: ['rev.size', 'rev.damp', 'rev.pre', 'rev.ret', 'mst.thr', 'mst.amt', 'mst.drive', 'mst.vol'] },
     { n: 'BUS BATTERIE · RETOURS', k: ['bus.thr', 'bus.amt', 'pfxs.8', null, null, null, null, null] },
-    { n: 'ENVOIS AUX EFFETS DE JEU', k: ['pfxs.0', 'pfxs.1', 'pfxs.2', 'pfxs.3', 'pfxs.4', 'pfxs.5', 'pfxs.6', 'pfxs.7'] }];
+    { n: 'ENVOIS AUX EFFETS DE JEU', k: ['pfxs.0', 'pfxs.1', 'pfxs.2', 'pfxs.3', 'pfxs.4', 'pfxs.5', 'pfxs.6', 'pfxs.7'] },
+    { n: 'ENVOIS · JEU DES EFFETS', k: ['pfxp.mix', 'pfxp.att', 'pfxp.hum', 'pfxp.sw', null, null, null, null] }];
 
   // ---- description d'un réglage d'une piste (avec les noms qui dépendent de l'algorithme) ----
   function meta(i, k) {

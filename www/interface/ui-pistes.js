@@ -195,7 +195,7 @@ const PISTES = (() => {
       if (ST.fxMode) {
         const n = PARAMS.FXPAGES[Math.min(ST.page, PARAMS.FXPAGES.length - 1)].n;
         if (n.startsWith('MASTERING')) { const P = TB.mastering.presets[TB.S.kit.mstr.pre | 0]; return { v: 'mstr', t: 'MASTERING · ' + (P ? P.n : '') }; }
-        if (n.startsWith('ENVOIS')) return { v: 'sends', t: 'ENVOIS AUX EFFETS DE JEU' };
+        if (n.startsWith('ENVOIS')) return { v: 'sends', t: n };
         return { v: n.startsWith('DELAY') ? 'delay' : n.startsWith('BUS') ? 'bus' : 'rev', t: n.startsWith('DELAY') ? 'DELAY' : n.startsWith('BUS') ? 'COMPRESSEUR BUS' : 'RÉVERB · COMP' };
       }
       const pg = PARAMS.pages(i)[ST.page] || { k: [] }, ks = pg.k;

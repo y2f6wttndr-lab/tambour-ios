@@ -5,6 +5,8 @@
  *   Poser le doigt sur une barre lance l'effet, la hauteur du doigt le règle, lever le doigt l'arrête (sauf HOLD).
  *   Plusieurs doigts = plusieurs effets à la fois. STUTTER, CUTTER, DUB, TEMPO DELAY se calent sur le tempo ;
  *   PITCH, FILTER et VIBROFLANGE ont deux effets autour du milieu ; GATE = seuil. Tout ce qu'on joue ici s'enregistre en courbe (∿● ou ●).
+ * MIX · DOUCEUR · HUMAIN · GROOVE (en-tête) : dosage sec/mouillé de tous les effets, entrée et sortie progressives,
+ *   jeu moins mécanique (glissé, dérive, bords adoucis, répétitions qui s'estompent), grille qui suit le shuffle du séquenceur.
  * Page MOTEUR : les effets du moteur à portée de main — MASTERING (préréglage + 4 macros), DELAY BBD, RÉVERB · MASTER, BUS · RETOURS.
  * Un doigt « perdu » par le système (geste iOS, changement d'écran, appli en arrière-plan) relâche l'effet : plus de barre figée.
  * Sur le SMC (page ■6 EFFETS) : M = envoi de la piste, S = sourdine, R = maintenir, carré = jouer (tenir), molette = réglage,
@@ -74,14 +76,14 @@ const EFFETS = (() => {
     const s = (-135 + 270 * Math.min(a, b)) * D, e = (-135 + 270 * Math.max(a, b)) * D, L = e - s > Math.PI ? 1 : 0;
     return `M${(c + r * Math.sin(s)).toFixed(2)} ${(c - r * Math.cos(s)).toFixed(2)} A${r} ${r} 0 ${L} 1 ${(c + r * Math.sin(e)).toFixed(2)} ${(c - r * Math.cos(e)).toFixed(2)}`;
   }
-  function knob() {
-    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 46 46'); svg.setAttribute('width', '74'); svg.setAttribute('height', '74'); svg.setAttribute('class', 'ak-svg');
+  function knob(size, cls) {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), sz = String(size || 74);
+    svg.setAttribute('viewBox', '0 0 46 46'); svg.setAttribute('width', sz); svg.setAttribute('height', sz); svg.setAttribute('class', 'ak-svg');
     const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const x in a) e.setAttribute(x, a[x]); svg.append(e); return e; };
     mk('circle', { cx: 23, cy: 23, r: 17, fill: 'none', stroke: 'rgba(255,177,61,.22)', 'stroke-width': 3 });
     const arc = mk('path', { fill: 'none', stroke: AMB, 'stroke-width': 3, 'stroke-linecap': 'round' }), tick = mk('path', { stroke: AMB, 'stroke-width': 2.5, 'stroke-linecap': 'round' });
     const lab = h('div', { class: 'fxk-l' }), val = h('div', { class: 'fxk-v' });
-    const cell = h('div', { class: 'fxk', role: 'slider' }, lab, svg, val);
+    const cell = h('div', { class: 'fxk ' + (cls || ''), role: 'slider' }, lab, svg, val);
     cell._id = null; cell._last = null;
     // potard : glisser ; réglage à choix (MARCHE, préréglage, envoi…) : un toucher passe au choix suivant
     drag(cell, () => cell._id, { range: 190, tap: () => { const id = cell._id, m = id && CTRL.meta(id); if (m && m.type === 'enum') { const n = PARAMS.count(m), x = CTRL.get01(id), i = Math.round(x * (n - 1)); CTRL.set01(id, ((i + 1) % n) / Math.max(1, n - 1), 'ui'); CTRL.gestureEnd(); } } });
@@ -108,7 +110,9 @@ const EFFETS = (() => {
     const kill = key(120, 44, 'k_sel', 'k_sel_on', 'TOUT COUPER', { aria: 'Arrêter tous les effets de jeu' });
     press(kill, { tap: () => CTRL.fire('pfxkill'), long: () => UI.menu(kill, 'pfxkill') });
     const info = h('div', { class: 'fx-info lcd' }, h('span', {}, ''), h('div', { class: 'glare' }));
-    const head = h('div', { class: 'fx-head' }, ...pg, eng, hold, kill, info);
+    // jeu des effets : MIX (sec/mouillé), DOUCEUR (entrée/sortie), HUMAIN, GROOVE (shuffle)
+    const play = ['pfxp.mix', 'pfxp.att', 'pfxp.hum', 'pfxp.sw'].map((k) => { const c = knob(40, 'fxm'); c.set('fx:' + k); return c; });
+    const head = h('div', { class: 'fx-head' }, ...pg, eng, hold, kill, h('div', { class: 'fx-play' }, ...play), info);
 
     // ---- envois : chaque piste (et les retours) passe par les effets de jeu ou va en direct ----
     const sends = [...Array(9)].map((_, k) => {
@@ -148,6 +152,7 @@ const EFFETS = (() => {
         const act = TB.pfx.on.map((o, k) => (o ? TB.pfx.names[k] : null)).filter(Boolean).join(' + ') || 'AUCUN EFFET';
         if (act !== last) { last = act; info.firstChild.textContent = act; }
         const ss = TB.S.kit.pfxs.join('') + TB.NAMES.join('');
+        for (const c of play) c.sync();
         if (ss !== lastSend) { lastSend = ss; sends.forEach((b, k) => { b.textContent = k < 8 ? 'T' + (k + 1) + ' ' + TB.NAMES[k] : 'RETOURS'; b.classList.toggle('solid', !!TB.S.kit.pfxs[k]); }); }
         if (!moteur) { for (const B of bars) B.frame(); return; }
         const e = (ST.fxEng | 0) % 4, ks = pageKeys(e);
