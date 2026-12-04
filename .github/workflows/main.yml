@@ -1,1 +1,83 @@
+# Compile TAMBOUR pour iPad sur un Mac de GitHub, sans signature.
+# Le fichier TAMBOUR.ipa obtenu se signe et s'installe depuis Windows
+# avec Sideloadly (identifiant Apple gratuit).
+#
+# Gratuit si le dépôt est public. Dépôt privé : les minutes macOS
+# comptent x10 dans le quota gratuit.
 
+name: iOS (ipa non signée)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26          # Xcode 26, exigé par Capacitor 8
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Outils
+        run: |
+          xcodebuild -version
+          node -v
+
+      - name: Moteur assemblé et JavaScript lisible
+        run: |
+          # le moteur s'écrit en morceaux (sources/moteur/) : moteur.js doit correspondre à ses morceaux
+          node outils/assembler.js --verifier
+          # aucune erreur de syntaxe dans les fichiers de l'app
+          find www -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Projet Xcode avec le module natif (Link, MIDI réseau, dossier TAMBOUR)
+        id: prep
+        continue-on-error: true
+        run: bash outils/ios-preparer.sh avec
+
+      - name: Compilation (sans signature)
+        id: build1
+        if: steps.prep.outcome == 'success'
+        continue-on-error: true
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build
+
+      # si le module natif ne compile pas, l'app est quand même produite, sans Link ni MIDI réseau (le reste marche)
+      - name: Compilation de secours (sans le module natif)
+        if: steps.prep.outcome == 'failure' || steps.build1.outcome == 'failure'
+        run: |
+          echo "::warning::Module natif TAMBOUR (Link / MIDI réseau) non compilé : app produite sans lui"
+          rm -rf build
+          bash outils/ios-preparer.sh sans
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build
+
+      - name: Fichier .ipa
+        run: |
+          APP=build/Build/Products/Release-iphoneos/App.app
+          test -d "$APP" || { echo "App.app introuvable"; exit 1; }
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry TAMBOUR.ipa Payload
+          ls -lh TAMBOUR.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMBOUR-ipa-${{ github.run_number }}
+          path: out/TAMBOUR.ipa
+          retention-days: 14
