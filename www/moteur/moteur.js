@@ -203,8 +203,10 @@ function applyParams(){if(apT&&!O&&G===LIVE){clearTimeout(apT);apT=0;}if(!G)retu
  G.last.forEach(l=>{for(const x in l)delete l[x]});applyCont(ctx.currentTime);}
 // latence demandée : 'min' (le plus petit tampon que le navigateur accepte), 'normale' ('interactive'), 'stable' ('balanced', par défaut),
 // 'large' ('playback', le plus grand tampon : pour les iPad qui craquent encore). [stabilité] STABLE par défaut ; nouvelle clé de rangement
-const LATK='tambour5.latence.v2',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'};
-function latPref(){try{const v=localStorage.getItem(LATK);return v in LATH?v:'stable';}catch(e){return'stable';}}
+// iPad (app native) : grand tampon par défaut, sinon le son craque dès qu'on touche l'écran (v3 : nouveau défaut pour tous les iPad)
+const IOSAPP=(()=>{try{const C=window.Capacitor;return!!(C&&C.isNativePlatform&&C.isNativePlatform()&&C.getPlatform()==='ios');}catch(e){return false;}})();
+const LATK='tambour5.latence.v3',LATH={min:0,normale:'interactive',stable:'balanced',large:'playback'},LATD=IOSAPP?'large':'stable';
+function latPref(){try{const v=localStorage.getItem(LATK);return v in LATH?v:LATD;}catch(e){return LATD;}}
 function setLatPref(v){try{localStorage.setItem(LATK,v);}catch(e){}}
 // [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : moteur à 24 kHz, grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
