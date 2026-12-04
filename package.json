@@ -9,7 +9,9 @@
   "dependencies": {
     "@capacitor/core": "^8.0.0",
     "@capacitor/ios": "^8.0.0",
-    "@eugabrielsilva/capacitor-midi-device": "^8.0.1"
+    "@eugabrielsilva/capacitor-midi-device": "^8.0.1",
+    "@capacitor/filesystem": "^8.0.0",
+    "tambour-natif": "file:plugins/tambour-natif"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0"

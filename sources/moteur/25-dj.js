@@ -1,0 +1,165 @@
+/* TAMBOUR·5 — moteur · Module DJ : 2 platines (morceau, forme d'onde, BPM), crossfader, pads (hot cue, boucle, roll), SYNC, vinyle timecode.
+ * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
+ */
+/* ============================ [DJ] PLATINES ============================ */
+// Platine A = 0, B = 1. Le son : nœud tb-deck (synthe-worklet.js) → volume → crossfader → master (avec les pistes de TAMBOUR).
+// Source INTERNE (▶ et pitch) ou VINYLE (timecode sur l'entrée audio : la platine USB donne la vitesse et le sens, donc le scratch).
+// Au chargement : forme d'onde en 3 bandes (graves, médiums, aigus : couleurs à la Serato), BPM et premier temps (grille des temps).
+// SYNC (par platine) : la platine suit le tempo et les temps de TAMBOUR, aussi au vinyle (correction de vitesse, le scratch reste libre).
+// TAMBOUR SUIT A ou B : le séquenceur prend le tempo de la platine (vitesse du vinyle comprise) et se cale sur ses temps.
+const DJ_BPS=150;                                        // colonnes de forme d'onde (et d'analyse) par seconde
+const DJ_LOOPS=[1/8,1/4,1/2,1,2,4,8,16],DJ_ROLLS=[1/32,1/16,1/8,1/4,1/2,1,2,4];   // longueurs des pads BOUCLE et ROLL, en temps
+const djNew=()=>({node:null,vg:null,xg:null,name:'',sr:48000,n:0,dur:0,bpm:0,b0:0,wf:null,pos:0,sp:0,tc:0,hz:0,lev:0,ref:0,t:0,
+ src:0,thru:null,fx:0,dry:null,fxs:null,play:0,pitch:0,vl:1,sync:0,cue:0,cues:Array(8).fill(null),pm:0,loop:null,roll:null,corr:1,ss:0,rate:1});
+const DJ={d:[djNew(),djNew()],xf:.5,curve:1,ham:0,kbT:5,range:.08,follow:-1,inp:null,stream:null,ch:0,f0:1000,dir:1,timer:null,cal:null,lastBpm:0};
+const djBeat=D=>D.bpm>0?60/D.bpm:.5;                    // durée d'un temps, en secondes du morceau
+const djNow=D=>D.n?clamp(D.pos/D.sr+(ctx?ctx.currentTime-D.t:0)*D.sp*(D.t?1:0),0,D.dur):0;   // position estimée maintenant (s)
+function djSend(k,o){const D=DJ.d[k];if(D.node)D.node.port.postMessage({y:'set',o});}
+function djRate(k){const D=DJ.d[k];return D.sync&&D.bpm?S.bpm/D.bpm:1+D.pitch;}
+function djNode(k){const D=DJ.d[k];if(D.node)return D.node;if(!ctx||!LIVE)return null;const c=LIVE.c;
+ const nd=new AudioWorkletNode(c,'tb-deck',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',channelInterpretation:'discrete'});
+ const vg=c.createGain(),xg=c.createGain(),th=c.createGain();th.gain.value=0;nd.connect(vg);th.connect(vg);vg.connect(xg);const dry=c.createGain(),fxs=c.createGain();fxs.gain.value=0;xg.connect(dry);dry.connect(LIVE.djb||LIVE.sum);xg.connect(fxs);if(LIVE.djfxIn)fxs.connect(LIVE.djfxIn);D.thru=th;D.dry=dry;D.fxs=fxs;
+ nd.port.onmessage=e=>{const m=e.data;if(m.y==='st'){D.pos=m.pos;D.sp=m.sp;D.tc=m.tc;D.hz=m.hz;D.lev=m.lev;D.ref=m.ref;D.t=m.t;}
+  else if(m.y==='end'){D.play=0;emit({type:'dj',k,end:1});}};
+ D.node=nd;D.vg=vg;D.xg=xg;vg.gain.value=D.vl;
+ nd.port.postMessage({y:'set',o:{f0:DJ.f0,dir:DJ.dir,src:D.src===1?1:0,rate:djRate(k),corr:D.corr,play:D.play}});
+ if(DJ.inp){DJ.inp.connect(nd);DJ.inp.connect(th);}djXf();
+ if(!DJ.timer)DJ.timer=setInterval(djTick,25);
+ return nd;}
+// ---- chargement et analyse d'un morceau ----
+async function djLoad(k,ab,name,opt){await init();const D=DJ.d[k];opt=opt||{};
+ const buf=await ctx.decodeAudioData(ab);
+ const A=await djAnalyse(buf);if(opt.bpm){A.bpm=Math.round(opt.bpm*100)/100;A.b0=opt.b0||0;}   // boucle de TAMBOUR : tempo connu exactement
+ const L=new Float32Array(buf.getChannelData(0)),R=buf.numberOfChannels>1?new Float32Array(buf.getChannelData(1)):null;
+ djNode(k);D.node.port.postMessage({y:'load',L,R,sr:buf.sampleRate},R?[L.buffer,R.buffer]:[L.buffer]);
+ Object.assign(D,{name:name||'',sr:buf.sampleRate,n:buf.length,dur:buf.duration,bpm:A.bpm,b0:A.b0,wf:A.wf,pos:0,t:0,play:0,cue:A.b0,cues:Array(8).fill(null),loop:null,roll:null,ss:0});
+ djSend(k,{play:0,rate:djRate(k)});
+ if(opt.loop){D.loop={i:-1,a:0,b:buf.duration};D.node.port.postMessage({y:'loop',a:0,b:buf.length});}
+ emit({type:'dj',k,load:1});
+ return{bpm:A.bpm,b0:A.b0,dur:buf.duration};}
+// forme d'onde (RMS par bande, 150 colonnes/s) ; BPM : pour chaque tempo candidat, somme complexe des attaques à la phase des temps
+// sur tout le morceau (l'amplitude dit la régularité, l'angle donne la place des temps) ; plage repliée entre 78 et 160 BPM
+async function djAnalyse(buf){const sr=buf.sampleRate,L=buf.getChannelData(0),R=buf.numberOfChannels>1?buf.getChannelData(1):L,n=L.length,hop=Math.max(1,Math.round(sr/DJ_BPS)),nb=Math.ceil(n/hop);
+ const lo=new Float32Array(nb),mi=new Float32Array(nb),hi=new Float32Array(nb);
+ const a1=1-Math.exp(-2*Math.PI*200/sr),a2=1-Math.exp(-2*Math.PI*2500/sr);let z1=0,z2=0;
+ for(let b=0;b<nb;b++){let sl=0,sm=0,sh=0;const i0=b*hop,e=Math.min(n,i0+hop);
+  for(let i=i0;i<e;i++){const x=(L[i]+R[i])*.5;z1+=a1*(x-z1);z2+=a2*(x-z2);const m=z2-z1,hh=x-z2;sl+=z1*z1;sm+=m*m;sh+=hh*hh;}
+  const c=Math.max(1,e-i0);lo[b]=Math.sqrt(sl/c);mi[b]=Math.sqrt(sm/c);hi[b]=Math.sqrt(sh/c);
+  if((b&8191)===8191)await new Promise(r=>setTimeout(r,0));}
+ // couleurs : chaque bande ramenée à son 99e centile, sur 0..255
+ const q99=a=>{const s=Float32Array.from(a.filter((_,i)=>i%7===0)).sort();return s[Math.floor(s.length*.99)]||1e-9;};
+ const u8=(a,m)=>{const o=new Uint8Array(a.length);for(let i=0;i<a.length;i++)o[i]=Math.min(255,a[i]/m*255);return o;};
+ const tot=new Float32Array(nb);for(let b=0;b<nb;b++)tot[b]=lo[b]+mi[b]+hi[b];
+ const wf={n:nb,lo:u8(lo,q99(lo)),mi:u8(mi,q99(mi)),hi:u8(hi,q99(hi)),a:u8(tot,q99(tot))};
+ // attaques : montée du log de l'énergie, graves comptés davantage (grosse caisse), moyenne locale retirée
+ const on=new Float32Array(nb);let pl=0,pm=0;
+ for(let b=0;b<nb;b++){const el=Math.log(1e-5+lo[b]),em=Math.log(1e-5+mi[b]+hi[b]);on[b]=Math.max(0,el-pl)*1.6+Math.max(0,em-pm);pl=el;pm=em;}
+ {const W=Math.round(DJ_BPS*.5),c=new Float32Array(nb+1);for(let b=0;b<nb;b++)c[b+1]=c[b]+on[b];for(let b=0;b<nb;b++){const a=Math.max(0,b-W),z=Math.min(nb,b+W);on[b]=Math.max(0,on[b]-(c[z]-c[a])/(z-a));}}
+ const idx=[];{const s=Float32Array.from(on).sort(),th=s[Math.floor(nb*.85)];for(let b=0;b<nb;b++)if(on[b]>th&&on[b]>0)idx.push(b);}
+ const sc=(bpm,all)=>{const w=2*Math.PI*bpm/60/DJ_BPS;let re=0,im=0;
+  if(all){for(let b=0;b<nb;b++){const o=on[b];if(o){re+=o*Math.cos(w*b);im+=o*Math.sin(w*b);}}}
+  else for(const b of idx){const o=on[b];re+=o*Math.cos(w*b);im+=o*Math.sin(w*b);}
+  return{m:Math.hypot(re,im),a:Math.atan2(im,re)};};
+ let best=120,bm=-1;for(let t=60;t<=200;t+=.25){const m=sc(t,false).m*Math.exp(-.5*Math.pow(Math.log2(t/120)/1.2,2));if(m>bm){bm=m;best=t;}}
+ let fb=best,fm=-1;for(let t=best-.4;t<=best+.4;t+=.01){const m=sc(t,true).m;if(m>fm){fm=m;fb=t;}}
+ let per=60/fb,b0=((sc(fb,true).a/(2*Math.PI))%1+1)%1*per;
+ // affinage temps par temps : chaque temps prédit est recalé sur l'attaque la plus forte à ±⅛ de temps, puis une droite (moindres carrés
+ // pondérés) passe par tous ces temps : la pente donne le tempo exact, même sur un extrait court ou avec d'autres rythmes par-dessus
+ {const W=Math.max(1,Math.round(per*DJ_BPS/8)),th=idx.length?on[idx[Math.floor(idx.length/2)]]*.5:0;let sw=0,sk=0,st=0,skk=0,skt=0;
+  for(let k=0;b0+k*per<n/sr;k++){const c=Math.round((b0+k*per)*DJ_BPS);let bi=-1,bv=th;for(let b=Math.max(1,c-W);b<=Math.min(nb-2,c+W);b++)if(on[b]>bv){bv=on[b];bi=b;}
+   if(bi<0)continue;const y0=on[bi-1],y2=on[bi+1],dn=y0-2*bv+y2,t=(bi+(dn?.5*(y0-y2)/dn:0))/DJ_BPS;sw+=bv;sk+=bv*k;st+=bv*t;skk+=bv*k*k;skt+=bv*k*t;}
+  const den=sw*skk-sk*sk;if(sw>0&&den>0){const p2=(sw*skt-sk*st)/den;if(Math.abs(p2/per-1)<.02){per=p2;b0=((st-p2*sk)/sw%per+per)%per;fb=60/per;}}}
+ // plage DJ : 78 à 160 BPM (un morceau à 174 s'affiche à 87, un temps sur deux reste un temps)
+ while(fb<78){fb*=2;per/=2;b0%=per;}
+ // un tempo divisé par deux : des deux temps possibles, garder celui où frappent les attaques les plus fortes (en général la grosse caisse)
+ const ph=x=>{let a=0;for(let t=x;t<n/sr;t+=per){const c=Math.round(t*DJ_BPS);for(let b=Math.max(0,c-1);b<=Math.min(nb-1,c+1);b++)a+=on[b];}return a;};
+ while(fb>=160){fb/=2;per*=2;if(ph(b0+per/2)>ph(b0))b0+=per/2;b0%=per;}
+ fb=Math.round(fb*100)/100;
+ return{wf,bpm:idx.length>8?fb:0,b0:idx.length>8?b0:0};}
+// ---- crossfader et volumes ----
+// courbe 0 = DOUCE (puissance constante) · 1 = SCRATCH (coupure franche dans les 3 derniers % de chaque côté)
+// sources : 0 MORCEAU (lecture interne), 1 VINYLE (timecode), 2 THRU (le son de l'entrée tel quel : un vrai disque), 3 TAMBOUR (le live)
+// HAMSTER : le crossfader est inversé. TAMBOUR sur une platine : son niveau suit le côté de cette platine et son volume.
+function djXf(){const x=clamp(DJ.ham?1-DJ.xf:DJ.xf),g=DJ.curve?[clamp((1-x)/.03),clamp(x/.03)]:[Math.cos(x*Math.PI/2),Math.sin(x*Math.PI/2)],tc=DJ.curve?.0015:.01;
+ let tm=1;DJ.d.forEach((D,k)=>{if(D.src===3)tm=g[k]*D.vl*D.vl;if(D.xg)sp(D.xg.gain,D.src===3?0:g[k],tc);if(D.vg)sp(D.vg.gain,D.vl*D.vl,.01);if(D.thru)sp(D.thru.gain,D.src===2?1:0,.01);});
+ DJ.d.forEach(D=>{if(D.dry){sp(D.dry.gain,D.fx?0:1,.01);sp(D.fxs.gain,D.fx?1:0,.01);}});
+ if(LIVE&&LIVE.tam){sp(LIVE.tam.gain,tm,tc);const tf=DJ.d.some(D=>D.src===3&&D.fx)?1:0;if(LIVE.tfx){sp(LIVE.tfx.gain,tf,.01);sp(LIVE.tdry.gain,1-tf,.01);}}}
+// bouton FX d'une platine : sa source (morceau, vinyle, THRU ou TAMBOUR) passe par les effets STRAWBERRY / VANILLA
+function djFx(k,on){const D=DJ.d[k];D.fx=on==null?(D.fx?0:1):(on?1:0);if(!D.node)djNode(k);djXf();emit({type:'dj',k});}
+// ---- transport de chaque platine ----
+function djSeek(k,sec){const D=DJ.d[k];if(!D.n)return;sec=clamp(sec,0,D.dur);D.pos=sec*D.sr;D.t=ctx?ctx.currentTime:0;if(D.node)D.node.port.postMessage({y:'seek',p:sec*D.sr});}
+function djPlay(k,on){const D=DJ.d[k];if(!D.n)return;D.play=on==null?(D.play?0:1):(on?1:0);djSend(k,{play:D.play,rate:djRate(k)});emit({type:'dj',k});}
+// CUE : à l'arrêt, pose le point de cue ici ; en lecture (ou au vinyle), revient au point de cue (et s'arrête au moteur interne)
+function djCue(k){const D=DJ.d[k];if(!D.n)return;
+ if(D.src===0&&!D.play){D.cue=djNow(D);}else{djSeek(k,D.cue);if(D.src===0)djPlay(k,0);}emit({type:'dj',k});}
+function djSrc(k,s){const D=DJ.d[k];s=clamp(s|0,0,3);if(s===3)DJ.d.forEach((E,j)=>{if(j!==k&&E.src===3)E.src=0;});D.src=s;if(D.src)D.play=0;if(s===3&&D.pm<3)D.pm=3;if(!D.node)djNode(k);djSend(k,{src:D.src===1?1:0,play:D.play});djXf();emit({type:'dj',k});}
+function djHam(on){DJ.ham=on==null?(DJ.ham?0:1):(on?1:0);djXf();emit({type:'dj'});}
+function djPitch(k,p){const D=DJ.d[k];D.pitch=clamp(p,-DJ.range,DJ.range);djSend(k,{rate:djRate(k)});}
+function djSync(k,on){const D=DJ.d[k];D.sync=on==null?(D.sync?0:1):(on?1:0);if(D.sync&&DJ.follow===k)DJ.follow=-1;if(!D.sync){D.corr=1;djSend(k,{corr:1});}djSend(k,{rate:djRate(k)});emit({type:'dj',k});}
+function djFollow(k){DJ.follow=k===DJ.follow||k==null||k<0?-1:k;if(DJ.follow>=0&&DJ.d[DJ.follow].sync)djSync(DJ.follow,0);emit({type:'dj',k:DJ.follow});}
+// ---- pads (8 par platine) : mode 0 = HOT CUE, 1 = BOUCLE, 2 = ROLL ----
+// pads 3 PATTERNS (16 = les 16 patterns du song, lancés selon LANCEMENT), 4 CLAVIER (16 notes de la gamme sur la piste DJ.kbT ; tenues, elles nourrissent l'arpège),
+// 5 FX (16 = les 16 effets de jeu de TAMBOUR, toucher = allumer / éteindre)
+function djPadT(k,i,on){const D=DJ.d[k];if(i<0||i>15)return;
+ if(D.pm===3){if(on!==false)loadSlot(i,false);}
+ else if(D.pm===4){const T=TON(),sc=(T.on?TONAL[T.sc]||TONAL[0]:TONAL[0]).i,d=(3-(i>>2))*4+(i&3),tr=DJ.kbT|0,kv=S.kit.v[tr];
+  const nt=((kv&&kv.root)||48)+12*Math.floor(d/sc.length)+sc[d%sc.length];
+  if(KIND[tr]==='drum'){if(on!==false&&ctx)drumHit(tr,ctx.currentTime,1,null,nt-48);}else if(on===false)noteOff(tr,nt);else noteOn(tr,nt,1);}
+ else if(D.pm===5){if(on!==false)pfxSet(i,!PFX.on[i]);}
+ emit({type:'dj',k});}
+function djPad(k,i,on){const D=DJ.d[k];if(D.pm===6)return;if(D.pm>=3){djPadT(k,i,on);return;}if(!D.n||i<0||i>7)return;const now=djNow(D),bt=djBeat(D);
+ if(D.pm===0){if(on===false)return;if(D.cues[i]==null)D.cues[i]=now;
+  else{// [LANCEMENT] en lecture, le saut part au prochain temps / mesure de la grille du morceau (LIBRE = tout de suite)
+   const m=S.launch==null?2:S.launch|0,q=[0,1,4,8,16,4][m]*bt,v=D.src===1?Math.abs(D.ss):D.play?djRate(k):0,go=()=>{djSeek(k,D.cues[i]);if(D.src===0&&!D.play)djPlay(k,1);emit({type:'dj',k});};
+   if(!q||!v||!D.bpm)go();else{const b=D.b0+Math.ceil((now-D.b0)/q-1e-6)*q;setTimeout(go,Math.max(0,(b-now)/v*1000-8));}}}
+ else if(D.pm===1){if(on===false)return;
+  if(D.loop&&D.loop.i===i){D.loop=null;D.node.port.postMessage({y:'loop'});}
+  else{const L=DJ_LOOPS[i]*bt,q=Math.min(L,bt),a=Math.max(0,D.b0+Math.floor((now-D.b0)/q+1e-6)*q);D.loop={i,a,b:a+L};D.node.port.postMessage({y:'loop',a:a*D.sr,b:(a+L)*D.sr});}}
+ else{// ROLL : boucle tant que le pad est tenu, puis la lecture reprend là où elle serait arrivée (glissement)
+  if(on!==false){const L=DJ_ROLLS[i]*bt,q=Math.min(L,bt/4),a=Math.max(0,D.b0+Math.floor((now-D.b0)/q+1e-6)*q);
+   D.roll={i,t0:ctx.currentTime,p0:now,v:D.src===1?(D.ss||1):D.play?djRate(k):0};D.loop={i,a,b:a+L,roll:1};D.node.port.postMessage({y:'loop',a:a*D.sr,b:(a+L)*D.sr});}
+  else if(D.roll&&D.roll.i===i){const r=D.roll;D.roll=null;D.loop=null;D.node.port.postMessage({y:'loop'});djSeek(k,r.p0+(ctx.currentTime-r.t0)*r.v);}}
+ emit({type:'dj',k});}
+function djPadMode(k,m){const D=DJ.d[k];if(D.roll)djPad(k,D.roll.i,false);D.pm=clamp(m|0,0,6);emit({type:'dj',k});}
+function djCueClear(k,i){const D=DJ.d[k];if(i==null)D.cues.fill(null);else D.cues[i]=null;emit({type:'dj',k});}
+function djLoopOff(k){const D=DJ.d[k];D.loop=null;D.roll=null;if(D.node)D.node.port.postMessage({y:'loop'});emit({type:'dj',k});}
+// ---- SYNC dans les deux sens (toutes les 25 ms) ----
+// décale tout le transport de TAMBOUR de dt secondes (positif = plus tard) : séquenceur, arpèges, horloge des effets
+function djShiftTransport(dt){if(!playing||!dt)return;master.next+=dt;for(const r of trk)r.next+=dt;for(const A of ARPS)if(A.run)A.next+=dt;}
+const djWrap=x=>x-Math.round(x);                         // écart de phase ramené entre −½ et +½ temps
+function djTick(){if(!ctx)return;const now=ctx.currentTime;let shifted=false;
+ // calibrage du timecode : fréquence de la porteuse mesurée pendant 1,5 s de lecture normale (33 tours, pitch à 0)
+ if(DJ.cal){const C=DJ.cal,D=DJ.d[C.k];C.s+=D.hz;C.m++;if(now-C.t0>1.5){const f=C.s/Math.max(1,C.m);DJ.cal=null;
+   if(Math.abs(f)>250&&Math.abs(f)<6000){DJ.f0=Math.abs(f);DJ.dir=f<0?-1:1;for(let j=0;j<2;j++)djSend(j,{f0:DJ.f0,dir:DJ.dir});emit({type:'dj',cal:1,f0:DJ.f0,dir:DJ.dir});}
+   else emit({type:'dj',cal:0,f:f});}}
+ const g0=master.next-master.tick*base16(),tb=4*base16(),phT=(now-g0)/tb;
+ for(let k=0;k<2;k++){const D=DJ.d[k];if(!D.node||!D.n)continue;
+  // vitesse « à la main » (sans la correction du SYNC), lissée ~0,3 s ; stable = pas de scratch en cours
+  const raw=D.src===1?D.tc:D.sp/(D.corr||1);D.ss+=(raw-D.ss)*.08;const stable=Math.abs(raw-D.ss)<.02+.02*Math.abs(D.ss)&&Math.abs(D.ss)>.4;
+  const phD=(djNow(D)-D.b0)/djBeat(D);
+  if(D.sync&&D.bpm){const tgt=S.bpm/D.bpm;
+   if(D.src===0){const r=djRate(k);if(Math.abs(r-D.rate)>1e-6){D.rate=r;djSend(k,{rate:r});}}
+   else if(stable&&D.ss>.6&&D.ss<1.6){const want=tgt/D.ss;D.corr+=(want-D.corr)*.25;djSend(k,{corr:D.corr});}
+   // temps : la platine glisse doucement vers les temps de TAMBOUR (au plus 6 ms par pas)
+   if(playing&&stable&&D.sp>.5&&!D.loop){const d=djWrap(phD-phT);if(Math.abs(d)>.004){const dt=-clamp(d*djBeat(D)*.3,-.006,.006);D.node.port.postMessage({y:'shift',d:dt*D.sr});}}}
+  if(DJ.follow===k&&D.bpm&&stable&&D.ss>.4){const T=clamp(D.bpm*D.ss,20,420);
+   if(Math.abs(T-S.bpm)>.02&&now-DJ.lastBpm>.2){DJ.lastBpm=now;setBpm(S.bpm+(T-S.bpm)*(Math.abs(T-S.bpm)>3?1:.5));}
+   if(playing&&!D.loop){const d=djWrap(phT-phD);if(Math.abs(d)>.004){djShiftTransport(clamp(d*tb*.3,-.006,.006));shifted=true;}}}}
+ if(shifted)postClk();}
+// écart avec TAMBOUR, pour aider à caler la platine à l'oreille : tempo (BPM) et phase (en temps, + = la platine est en avance)
+function djInfo(k){const D=DJ.d[k];if(!D.n)return null;const now=ctx?ctx.currentTime:0,g0=master.next-master.tick*base16(),tb=4*base16(),v=D.src===1?D.ss:D.sp;
+ return{bpm:D.bpm,tempo:D.bpm*Math.abs(v),pos:djNow(D),dur:D.dur,speed:v,dBpm:D.bpm*Math.abs(v)-S.bpm,dPh:playing&&D.bpm?djWrap((djNow(D)-D.b0)/djBeat(D)-(now-g0)/tb):null};}
+// ---- entrée audio (platine USB, carte son) et calibrage du timecode ----
+async function djDevices(){try{const L=await navigator.mediaDevices.enumerateDevices();return L.filter(d=>d.kind==='audioinput').map(d=>({id:d.deviceId,label:d.label||'Entrée audio'}));}catch(e){return[];}}
+async function djInput(dev){if(DJ.stream){DJ.stream.getTracks().forEach(t=>t.stop());DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;
+ if(dev===false||dev==null){emit({type:'dj'});return{ok:true,off:1};}
+ await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
+ const c={audio:{channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false}};if(dev)c.audio.deviceId={exact:dev};
+ try{DJ.stream=await navigator.mediaDevices.getUserMedia(c);}catch(e){return{ok:false,err:(e&&e.name)||String(e)};}
+ DJ.inp=ctx.createMediaStreamSource(DJ.stream);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
+ const tr=DJ.stream.getAudioTracks()[0],st=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=st.channelCount||DJ.inp.channelCount||0;
+ emit({type:'dj'});return{ok:true,ch:DJ.ch,label:tr?tr.label:''};}
+function djCalibrate(k){if(!ctx)return false;DJ.cal={k:k|0,t0:ctx.currentTime,s:0,m:0};return true;}
+function djCarrier(f0,dir){if(f0)DJ.f0=f0;if(dir)DJ.dir=dir<0?-1:1;for(let k=0;k<2;k++)djSend(k,{f0:DJ.f0,dir:DJ.dir});emit({type:'dj'});}
+// pour les tests et les sources internes : brancher un nœud audio à la place de l'entrée
+function djInputNode(nd){if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}}DJ.inp=nd;DJ.ch=2;for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);if(nd){nd.connect(DJ.d[k].node);nd.connect(DJ.d[k].thru);}}}

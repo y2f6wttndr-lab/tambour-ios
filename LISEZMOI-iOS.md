@@ -80,3 +80,15 @@ Il recrée `navigator.requestMIDIAccess()` par-dessus le module natif CoreMIDI :
 
 - Le dossier `ios/` est **régénéré à chaque compilation** : rien à modifier dedans. Les réglages de l'app (nom, plein écran, son en arrière-plan, barre d'état cachée) sont dans l'étape « Réglages de l'app » du workflow.
 - **Latence** : le son passe par le même moteur que Safari. L'enveloppe native ne fera pas baisser les 50 ms ; « Son test » donne la valeur réelle sur chaque iPad.
+
+## Module natif TAMBOUR (v3)
+
+`plugins/tambour-natif/` : module Capacitor local (Swift) qui apporte **Ableton Link** (LinkKit, copié depuis `LinkKit.xcframework`
+avec sa carte de module par `outils/ios-preparer.sh`) et ouvre la **session MIDI réseau** de CoreMIDI.
+Le dossier **Documents › TAMBOUR** (app Fichiers, Finder / iTunes) passe par le module officiel `@capacitor/filesystem`.
+
+La compilation (`.github/workflows/main.yml`) essaie d'abord avec ce module ; s'il ne compile pas, elle refait l'app sans lui
+(avertissement dans le journal) : l'app marche alors sans Link ni MIDI réseau.
+
+Info.plist ajoutés : `UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`, `NSLocalNetworkUsageDescription`, `NSBonjourServices`.
+À vérifier sur iPad : Link (deux iPad, Ableton Live), MIDI réseau, dossier TAMBOUR. Licence LinkKit à lire avant toute diffusion.
