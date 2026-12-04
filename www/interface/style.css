@@ -729,6 +729,10 @@ canvas.pat { display: block; width: 216px; height: 216px; }
 .ed-info { position: absolute; left: 10px; top: 8px; right: 104px; font: 400 12px var(--lcd); color: #FFB13D; text-shadow: 0 0 6px rgba(255,150,40,.6); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 3; }
 .ed-gh button { cursor: pointer; touch-action: none; }
 
+/* [iPad] app native : pas de mélange de calques, pas d'animation permanente, pas de fondu au toucher (craquements audio) */
+.ios *, .ios *::before, .ios *::after { mix-blend-mode: normal !important; transition: none !important; }
+.ios .tube-flicker { animation: none !important; }
+
 /* [ÉCO] écran allégé : ni ombres, ni flous, ni animations */
 .eco *, .eco *::before, .eco *::after { box-shadow: none !important; text-shadow: none !important; filter: none !important; backdrop-filter: none !important; transition: none !important; animation: none !important; }
 
