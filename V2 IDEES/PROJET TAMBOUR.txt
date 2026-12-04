@@ -1,0 +1,50 @@
+It looks like you've uploaded the source code for **TAMBOUR·5**, a complex, modular audio engine and sequencer built for the browser.
+
+This is a substantial piece of web audio development. Here is a high-level breakdown of what this engine does:
+
+### Core Architecture
+*   **Dual-Mode Rendering:** It supports both **offline rendering** (for previews, WAV export, and background processing) and **real-time** performance via **AudioWorklet** nodes.
+*   **8-Track Architecture:**
+    *   **Tracks 1–4 (Drums):** Uses a specialized DSP engine (`TB_DRUM_DSP`) with offline caching and Web Worker support for complex sound generation (TB-303 style, sample-based, etc.).
+    *   **Tracks 5–8 (Synths):** Real-time polyphonic synthesis including **Voix** (vocal synthesis), **FM**, **Animal** (algorithmic/biological sound simulation), and **Nappes** (pad/synth textures).
+
+### Key Features
+1.  **Modular Sound Modules:**
+    *   Supports external modules (`TB_MODULES`) that can add new sound types (like samples) or override existing ones.
+    *   Each track can switch between different sound engines (e.g., from a drum to a synth or a module).
+2.  **Advanced Sequencer:**
+    *   64-step sequencer with support for **Diversity** (`Div`), **Multiplier** (`Mult`), probability (`pr`), odds (`odds`), ratchets, locks, and groove/shuffle.
+    *   **Tonal System:** Supports scales (`TONAL`), root notes, and automatic snapping of drum pitches to the active scale (`tuneDrums`).
+    *   **16 Banks:** Can store and swap entire patterns.
+3.  **Effect Processing:**
+    *   **Bus Effects:** BBD delay, convolution reverb, master compressor/drive/limiter.
+    *   **Game Effects (STRAWBERRY/VANILLA):** A separate bus for creative effects (crush, pitch, stutter, filter, etc.) that can be routed per-track.
+    *   **Smart Mastering:** Presets with 4 macros for adaptive EQ, glue, saturation, image width, and target loudness.
+4.  **Randomization & Generation:**
+    *   `TB.random.style` and `TB.random.full` for procedural sound design.
+    *   `TB.random.pattern` for algorithmic sequence generation based on feel (grid, euclidean, sparse, dense, broken) and genre.
+5.  **MIDI Support:**
+    *   Web MIDI API integration with routing for drum channels (GM) and synth channels.
+    *   Support for pitch bend, modulation, and CC mapping.
+6.  **Performance & Stability:**
+    *   Heavy use of **caching** for drum sounds.
+    *   **WeakMap** tracking for AudioWorklet readiness.
+    *   **Debounced parameter updates** (`applyParamsSoon`) to prevent UI stutter during gestures.
+    *   **Latency hints** (min, normal, stable, large) for different devices (especially iPad).
+
+### API Highlights
+*   `TB.init()`: Initialize the audio context.
+*   `TB.play()` / `TB.stop()`: Start/stop the sequencer.
+*   `TB.noteOn(track, note, velocity)` / `TB.noteOff()`: Direct note triggering.
+*   `TB.setParam(track, param, value)`: Modify sound parameters.
+*   `TB.render(seconds)`: Offline render to an `AudioBuffer`.
+*   `TB.wav(buffer)`: Convert buffer to WAV Blob.
+*   `TB.midi.enable()`: Activate MIDI input.
+
+This is a very powerful and well-structured engine for a browser-based music app. Are you looking to:
+1.  **Understand** a specific part of the code (e.g., how the sequencer timing works, or the AudioWorklet setup)?
+2.  **Debug** an issue?
+3.  **Extend** it with a new module or effect?
+4.  **Refactor** or optimize a section?
+
+Let me know how I can help!

@@ -1,0 +1,31 @@
+tambour-ios/
+├── .github/
+│   └── workflows/
+│       └── main.yml              ← Compilation GitHub Actions (Mac gratuit)
+├── .git/
+│   ├── .gitignore                ← Filtres de versioning
+│   ├── HEAD                      ← Commit de base
+│   ├── info/
+│   │   ├── config/
+│   │   └── refs/
+│   └── objects/
+├── www/
+│   ├── index.html                ← Page d'accueil TAMBOUR
+│   ├── midi-ios.js               ← Pont Web MIDI (CoreMIDI)
+│   ├── interface/
+│   │   ├── *.js                  ← UI (clavier, modes, séquenceurs, etc.)
+│   │   └── *.css                 ← Styles
+│   ├── moteur/
+│   │   ├── *.js                  ← Moteurs de synths (303, synth, etc.)
+│   │   └── moteur.js             ← Moteur principal
+│   ├── img/                      ← Images
+│   ├── matieres/                 ← Matrices de notes
+│   ├── textures/                 ← Textures d'ondes
+│   ├── automation.js             ← Automation
+│   ├── controle.js               ← Logique contrôle
+│   ├── styles.css                ← Styles
+│   └── ui-*.js                   ← Filtres UI
+├── capacitor.config.json         ← Config Capacitor (appId, webDir)
+├── package.json                  ← Projets npm (Capacitor 8, CoreMIDI)
+├── LISEZMOI-iOS.md               ← Documentation Windows
+└── README.md                     ← Description projet

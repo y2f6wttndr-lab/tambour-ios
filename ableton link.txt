@@ -1,0 +1,96 @@
+PROMPT POUR DÉVELOPPEUR / IA DE CODE
+
+Contexte :
+Tu vas travailler sur le dépôt GitHub tambour-ios (application iPad Capacitor 8 + Web Audio). Le projet est une station de production musicale (séquenceur, synthés, échantillons) avec un moteur JS très avancé (moteur.js) et une interface modulaire (interface/ui-*.js). Le MIDI natif iOS est déjà géré via le plugin @eugabrielsilva/capacitor-midi-device et le pont midi-ios.js.
+
+Objectif :
+Ajouter la synchronisation Ableton Link pour que l'app Tambour sur iPad puisse se synchroniser en sans-fil (Wi-Fi local) avec Ableton Live ou d'autres apps Link, sans aucun câble.
+
+Ce qu'il faut faire :
+
+Ajouter le SDK LinkKit au projet Xcode :
+
+Télécharger LinkKit.xcframework depuis les releases officielles d'Ableton.
+
+L'ajouter dans Xcode (Target App > Frameworks, Libraries, and Embedded Content).
+
+Ajouter -lc++ dans les "Other Linker Flags" si nécessaire.
+
+Créer un plugin Capacitor natif en Swift (LinkPlugin.swift) :
+
+Ce plugin initialise ABLLinkNew(120.0) au chargement.
+
+Il expose 3 méthodes à JavaScript : enable(), getTempo(), setTempo(bpm).
+
+Il utilise ABLLinkCaptureAppSessionState et ABLLinkCommitAppSessionState pour lire/écrire le tempo.
+
+Il doit être enregistré via un fichier LinkPlugin.m (CAP_PLUGIN).
+
+Créer un pont Objective-C (LinkBridge.h et LinkBridge.m) :
+
+Ce pont importe ABLLink.h pour que Swift puisse appeler les fonctions C de LinkKit.
+
+Ajouter les autorisations réseau dans Info.plist (celui de l'app Capacitor, pas du framework) :
+
+NSLocalNetworkUsageDescription : "Tambour a besoin du réseau local pour se synchroniser avec Ableton Live et d'autres appareils Link."
+
+(Optionnel) ABLLinkStartStopSyncSupported à YES si on veut la synchro Start/Stop.
+
+(Optionnel) ABLLinkPeerName pour identifier l'appareil sur le réseau.
+
+Créer un fichier JS www/link-ios.js :
+
+Utiliser registerPlugin('Link') de Capacitor.
+
+Exposer une fonction initLink() qui appelle Link.enable() puis Link.getTempo().
+
+Mettre à jour le tempo du moteur Tambour via TB.setBpm(tempo).
+
+(Optionnel) Écouter les changements de tempo en temps réel via un callback.
+
+Intégrer un bouton dans l'interface (www/interface/ui-pistes.js ou un nouveau ui-link.js) :
+
+Un bouton "LINK" avec un voyant ON/OFF.
+
+Un affichage du tempo actuel (BPM).
+
+Un affichage du nombre de peers connectés (via ABLLinkNumPeers).
+
+Le bouton appelle initLink() au clic.
+
+Tester sur iPad réel :
+
+Lancer Ableton Live sur un PC/Mac connecté au même réseau Wi-Fi.
+
+Activer Link dans Ableton Live.
+
+Lancer Tambour sur iPad, activer Link.
+
+Vérifier que le tempo de Tambour suit celui d'Ableton Live.
+
+Contraintes importantes :
+
+Ne pas toucher au moteur audio moteur.js (sauf pour TB.setBpm, qui existe déjà).
+
+Ne pas casser le MIDI existant (Mixfader, SMC).
+
+Le plugin Swift doit être robuste : gérer les erreurs si LinkKit n'est pas disponible, et ne pas planter si le réseau est coupé.
+
+Le code doit être commenté en français (comme le reste du projet).
+
+Livrables :
+
+LinkPlugin.swift
+
+LinkPlugin.m
+
+LinkBridge.h
+
+LinkBridge.m
+
+www/link-ios.js
+
+Modification de Info.plist
+
+Modification de ui-pistes.js (ou nouveau ui-link.js) pour le bouton.
+
