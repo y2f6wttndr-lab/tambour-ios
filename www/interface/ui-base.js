@@ -349,7 +349,7 @@ const UI = (() => {
   function onEngine(e) {
     if (e.type === 'pos') { CTRL.onPos(e); U.q.push(e); }
     else if (e.type === 'slot') { if (e.swap) { CTRL.applyMutes(); U.kitRev++; } U.dirty = true; }
-    else if (e.type === 'hit' || e.type === 'on' || e.type === 'beat') U.q.push(e);
+    else if (e.type === 'hit' || e.type === 'on' || e.type === 'beat') { U.q.push(e); if (e.arp) CTRL.recordArp(e); }
     else if (e.type === 'kit') U.kitRev++;
     else if (e.type === 'pfx') U.dirty = true;
     if (U.q.length > 4000) U.q.splice(0, U.q.length - 2000);
