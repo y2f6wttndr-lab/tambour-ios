@@ -116,7 +116,7 @@ const DJUI = (() => {
         if (s !== sig) {
           sig = s;
           nm.textContent = d.n ? d.name.toUpperCase() : 'PLATINE ' + AB[k] + ' · VIDE';
-          srcBox.textContent = ''; srcBox.append(seg(SRCS, d.src, (v) => { TB.dj.src(k, v); if ((v === 1 || v === 2) && !TB.dj.inputOn) toast(SRCS[v] + ' : BRANCHEZ L’ENTRÉE (BOUTON ENTRÉE AU CENTRE)'); if (v === 3) toast('PLATINE ' + AB[k] + ' = TAMBOUR EN DIRECT · LE CROSSFADER RÈGLE SON NIVEAU · PADS = LES 16 PATTERNS'); }));
+          srcBox.textContent = ''; srcBox.append(seg(SRCS, d.src, (v) => { TB.dj.src(k, v); if ((v === 1 || v === 2) && !TB.dj.inputOn) { toast(SRCS[v] + ' : OUVERTURE DE L’ENTRÉE USB…'); TB.dj.autoInput().then((r) => toast(r.ok ? 'ENTRÉE : ' + (r.label || 'PAR DÉFAUT').toUpperCase() + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LA STÉRÉO' : '') : 'ENTRÉE REFUSÉE (' + r.err + ') · BRANCHEZ LA PLATINE EN USB ET AUTORISEZ LE MICRO')); } if (v === 3) toast('PLATINE ' + AB[k] + ' = TAMBOUR EN DIRECT · LE CROSSFADER RÈGLE SON NIVEAU · PADS = LES 16 PATTERNS'); }));
           modeBox.textContent = ''; modeBox.append(seg(PMODES, d.pm, (v) => CTRL.fire('djmode:' + k + ':' + v)));
           if (d.pm === 4) modeBox.append(seg([...Array(8)].map((_, j) => ({ n: 'T' + (j + 1), v: j })), TB.dj.kbTrack, (v) => { TB.dj.setKbTrack(v); sig = ''; }));
           padBox.classList.toggle('p16', d.pm >= 3); padBox.style.display = d.pm === 6 ? 'none' : ''; layBox.style.display = d.pm === 6 ? '' : 'none';
@@ -141,7 +141,7 @@ const DJUI = (() => {
           lays.forEach((b, j) => { const L = A[j >> 3][j & 7], q = j & 7, has = q === 0 || TB.couches.has(j >> 3, q), on = has && (L.at ? !!bl : !!L.want);
             if (b._s !== on + '' + has) { b._s = on + '' + has; b.classList.toggle('on', on); b.classList.toggle('has', has); } }); }
         const bt = I ? (I.tempo ? fr(I.tempo, 1) : '—') : '—'; if (bpm.textContent !== bt) bpm.textContent = bt;
-        const st = d.src === 3 ? 'PATTERN ' + (TB.bank.slot >= 0 ? TB.bank.slot + 1 : '–') + (TB.bank.pending >= 0 ? ' → ' + (TB.bank.pending + 1) : '') + ' · ' + Math.round(TB.S.bpm * 10) / 10 + ' BPM · LANCEMENT ' + TB.dj.LAUNCH[TB.dj.launch] : d.src === 2 ? (TB.dj.inputOn ? 'ENTRÉE BRANCHÉE · VOLUME ET CROSSFADER ACTIFS' : 'BRANCHEZ L’ENTRÉE (ENTRÉE AU CENTRE)') : I ? fmtT(I.pos) + ' / ' + fmtT(I.dur) + ' · ' + (d.bpm ? fr(d.bpm, 2) + ' BPM' : 'TEMPO ?') + ' · ' + (d.src ? 'VIT. ' + fr(I.speed * 100, 1) + ' %' : 'PITCH ' + (d.pitch >= 0 ? '+' : '') + fr(d.pitch * 100, 1) + ' %') : 'CHARGER UN MORCEAU';
+        const st = d.src === 3 ? 'PATTERN ' + (TB.bank.slot >= 0 ? TB.bank.slot + 1 : '–') + (TB.bank.pending >= 0 ? ' → ' + (TB.bank.pending + 1) : '') + ' · ' + Math.round(TB.S.bpm * 10) / 10 + ' BPM · LANCEMENT ' + TB.dj.LAUNCH[TB.dj.launch] : d.src === 2 ? (TB.dj.inputOn ? 'ENTRÉE BRANCHÉE · VOLUME ET CROSSFADER ACTIFS' : (TB.dj.inputOpening ? 'OUVERTURE DE L’ENTRÉE USB…' : 'ENTRÉE FERMÉE · BRANCHEZ LA PLATINE EN USB')) : d.src === 1 && !TB.dj.inputOn ? (TB.dj.inputOpening ? 'OUVERTURE DE L’ENTRÉE USB…' : 'ENTRÉE FERMÉE · BRANCHEZ LA PLATINE EN USB') : I ? fmtT(I.pos) + ' / ' + fmtT(I.dur) + ' · ' + (d.bpm ? fr(d.bpm, 2) + ' BPM' : 'TEMPO ?') + ' · ' + (d.src ? 'VIT. ' + fr(I.speed * 100, 1) + ' %' : 'PITCH ' + (d.pitch >= 0 ? '+' : '') + fr(d.pitch * 100, 1) + ' %') : 'CHARGER UN MORCEAU';
         if (sub.textContent !== st) sub.textContent = st;
         kp.sync(); kv.sync();
         { const bd = D(); const bt2 = bd.bpm ? bd.bpm.toFixed(2) : '—'; if (bv.textContent !== bt2) bv.textContent = bt2; const wv2 = bd.n && !bd.bpm ? '' : 'none'; if (bwarn.style.display !== wv2) bwarn.style.display = wv2; }
@@ -214,16 +214,23 @@ const DJUI = (() => {
       const draw = async () => {
         body.textContent = '';
         const devs = await TB.dj.devices();
-        const sel = h('select', { class: 'mem-in' }, h('option', { value: '' }, 'ENTRÉE PAR DÉFAUT'), ...devs.map((d) => h('option', { value: d.id }, d.label)));
+        // app iPad : la route choisie par iOS (où partent l'entrée et la sortie), pour voir si la platine USB prend aussi le son
+        const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+        let route = '';
+        if (NP && NP.audioRoute) try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name).join(', ') : '—').toUpperCase();
+          route = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs); } catch (e) { /* module natif absent */ }
+        const sel = h('select', { class: 'mem-in' }, h('option', { value: '' }, 'AUTOMATIQUE (PLATINE USB EN PRIORITÉ)'), ...devs.map((d) => h('option', { value: d.id }, d.label)));
         sel.value = prefs.dev && devs.some((d) => d.id === prefs.dev) ? prefs.dev : '';
-        const go = async () => { prefs.dev = sel.value; savePrefs(); const r = await TB.dj.input(sel.value); toast(r.ok ? 'ENTRÉE BRANCHÉE' + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LES DEUX CANAUX (STÉRÉO)' : '') : 'ENTRÉE REFUSÉE (' + r.err + ')'); draw(); };
+        const go = async () => { prefs.dev = sel.value; savePrefs(); const r = await TB.dj.input(sel.value || 'auto'); toast(r.ok ? 'ENTRÉE BRANCHÉE' + (r.label ? ' : ' + r.label.toUpperCase() : '') + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LES DEUX CANAUX (STÉRÉO)' : '') : 'ENTRÉE REFUSÉE (' + r.err + ')'); draw(); };
         body.append(h('div', { class: 'pop-row' }, sel, pbtn(TB.dj.inputOn ? 'REBRANCHER' : 'BRANCHER', go), TB.dj.inputOn ? pbtn('DÉBRANCHER', async () => { await TB.dj.input(false); draw(); }) : ''),
+          h('div', { class: 'pop-s' }, TB.dj.inputOn ? 'EN COURS : ' + (TB.dj.inputLabel || 'ENTRÉE PAR DÉFAUT').toUpperCase() + ' · ' + (TB.dj.inputCh || '?') + ' CANAUX' : 'AUCUNE ENTRÉE OUVERTE'),
+          route ? h('div', { class: 'pop-s' }, route) : '',
           h('div', { class: 'pop-s' }, 'TIMECODE : PORTEUSE ' + Math.round(TB.dj.f0) + ' HZ · SENS ' + (TB.dj.dir > 0 ? 'NORMAL' : 'INVERSÉ')),
           h('div', { class: 'pop-row' },
             pbtn('CALIBRER (VINYLE À 33 TOURS, PITCH À 0, 2 S)', () => { if (!TB.dj.inputOn) { toast('BRANCHEZ D’ABORD L’ENTRÉE'); return; } TB.dj.calibrate(0); toast('CALIBRAGE… LAISSEZ TOURNER LE VINYLE'); setTimeout(() => { prefs.f0 = TB.dj.f0; prefs.dir = TB.dj.dir; savePrefs(); draw(); }, 1800); }),
             pbtn('SERATO 1 KHZ', () => { TB.dj.carrier(1000); prefs.f0 = 1000; savePrefs(); draw(); }), pbtn('TRAKTOR 2 KHZ', () => { TB.dj.carrier(2000); prefs.f0 = 2000; savePrefs(); draw(); }),
             pbtn('INVERSER LE SENS', () => { TB.dj.carrier(0, -TB.dj.dir); prefs.dir = TB.dj.dir; savePrefs(); draw(); })),
-          h('div', { class: 'pop-s' }, 'LA PLATINE USB (OU LA CARTE SON) DOIT ARRIVER EN STÉRÉO, SANS TRAITEMENT. PASSEZ LA PLATINE A OU B EN « VINYLE ».'));
+          h('div', { class: 'pop-s' }, 'PASSEZ LA PLATINE A OU B EN « VINYLE » : L’ENTRÉE S’OUVRE SEULE SUR LA PLATINE USB. ELLE DOIT ARRIVER EN STÉRÉO, SANS TRAITEMENT.'));
       };
       draw();
       const tick = () => { if (!p.isConnected) return; const d = TB.dj.deck(0), db = d.ref > 0 ? 10 * Math.log10(d.lev / d.ref + 1e-12) : -99;
@@ -316,4 +323,3 @@ const DJUI = (() => {
   }
   return { build };
 })();
-
