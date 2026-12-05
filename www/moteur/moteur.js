@@ -713,7 +713,8 @@ function arpSched(hz){for(let i=4;i<NV;i++){const A=ARPS[i];if(!A.run)continue;c
    // shuffle du séquenceur sur les pas impairs, pour les vitesses binaires (1/8, 1/16, 1/32)
    if(playing&&A.k%2===1&&(r===1||r===3||r===5))t+=(S.pat.shuf||0)*.5*d;
    const gd=Math.max(.015,d*clamp(C.gate,.05,1.5));
-   for(const x of arpNotes(C,A)){post(i,{y:'on',n:x.n,v:clamp(x.v),t});post(i,{y:'off',n:x.n,t:t+gd});emit({t,type:'on',v:i,n:x.n});}
+   // arp:1 : l'interface écrit ces notes dans les pas quand l'enregistrement tourne (vélocité et durée comprises)
+   for(const x of arpNotes(C,A)){post(i,{y:'on',n:x.n,v:clamp(x.v),t});post(i,{y:'off',n:x.n,t:t+gd});emit({t,type:'on',v:i,n:x.n,arp:1,vel:clamp(x.v),g:gd});}
    A.k++;A.next+=d;}}}
 // réglages : TB.arp.set(i, { on, mode, rate, oct, gate, latch })
 function arpSet(i,o){const C=arpCfg(i);if(!o)return clone(C);
