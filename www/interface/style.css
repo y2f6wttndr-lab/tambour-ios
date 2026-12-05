@@ -699,7 +699,8 @@ canvas.pat { display: block; width: 216px; height: 216px; }
 .dj-bpmrow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 .dj-bb { min-width: 38px; height: 26px; padding: 0 6px; font: 700 11px var(--lbl); color: #FFB13D; background: #1b140c; border: 1px solid rgba(255,177,61,.45); border-radius: 5px; cursor: pointer; touch-action: none; }
 .dj-bb:active { background: #3a2a14; }
-.dj-nud { min-width: 44px; }
+.dj-nud { min-width: 44px; touch-action: none; }
+.dj-nud.on { background: #FFB13D; color: #1b140c; border-color: #FFB13D; }
 .dj-bv { min-width: 62px; text-align: center; font: 700 14px var(--lbl); color: #FFB13D; text-shadow: 0 0 6px rgba(255,170,60,.6); }
 .dj-bwarn { font: 700 10px var(--lbl); color: #F28C28; margin-left: 6px; }
 .dj-ctl .kfil { width: auto; } .dj-ctl .kl { font-size: 9px; letter-spacing: .04em; } .dj-ctl .kv { font-size: 10px; }
