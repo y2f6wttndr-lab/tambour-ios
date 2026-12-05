@@ -431,7 +431,7 @@ class Track{
 
 /* =================================== PROCESSEUR =================================== */
 class TBSynth extends AudioWorkletProcessor{
- constructor(o){super();const op=o.processorOptions||{};this.tr=new Track(op.kind,op.params);if(op.eco)this.tr.maxPoly=4;this.pw=Math.pow(10,-1.8);this.lg=1;this.tr.img=op.params.img==null?1:op.params.img;this.ev=[];
+ constructor(o){super();const op=o.processorOptions||{};this.tr=new Track(op.kind,op.params);if(op.eco)this.tr.maxPoly=4;if(op.maxPoly)this.tr.maxPoly=op.maxPoly;this.pw=Math.pow(10,-1.8);this.lg=1;this.tr.img=op.params.img==null?1:op.params.img;this.ev=[];
   (op.events||[]).forEach(e=>this.ev.push(e));this.ev.sort((a,b)=>a.t-b.t);this.cnt=0;
   this.port.onmessage=e=>{const d=e.data,arr=Array.isArray(d)?d:[d];for(const m of arr){if(m.t!=null)this.ev.push(m);else this.apply(m);}this.ev.sort((a,b)=>a.t-b.t);};}
  apply(m){const T=this.tr;switch(m.y){
