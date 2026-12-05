@@ -107,8 +107,8 @@ const REG = (() => {
         lat.textContent = c ? 'TAMPON AUDIO : ' + ms(c.baseLatency) + ' ms · EFFETS ET COMPRESSEURS : 0 ms · SORTIE DU SYSTÈME (pilote, carte son, casque) : ' + ms(c.outputLatency) + ' ms, hors de portée de la page' : '';
       });
       const lat = h('span', { class: 'rnote' }), ld = h('span', { class: 'rtxt' });
-      const ecoSeg = seg(['NON', 'OUI'], TB.eco.on ? 1 : 0, (v) => { TB.eco.set(!!v); TB.save(); CTRL.saveUI();
-        pop(ecoSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'Le mode ÉCO s’applique au démarrage du son. Le motif et les sons sont gardés.'),
+      const ecoSeg = seg(['BASSE', 'MOYENNE', 'HAUTE'], TB.qualite.idx(), (v) => { TB.qualite.set(v); TB.save(); CTRL.saveUI();
+        pop(ecoSeg, (p) => { p.append(h('div', { class: 'pop-t' }, 'RELANCER LE MOTEUR AUDIO ?'), h('div', { class: 'pop-v' }, 'La qualité s’applique au démarrage du son. Le motif et les sons sont gardés.'),
           h('div', { class: 'pop-row' }, pbtn('RELANCER MAINTENANT', () => location.reload()), pbtn('PLUS TARD', UI.closePop))); }); });
       const LV = ['min', 'normale', 'stable', 'large'], cur = TB.latency.get();
       const latSeg = seg(['MINIMALE', 'NORMALE', 'STABLE', 'TRÈS STABLE'], Math.max(0, LV.indexOf(cur)), (v) => {
@@ -124,7 +124,7 @@ const REG = (() => {
           A.forEach((on, i) => box.append(btn('T' + (i + 1) + ' ' + TB.NAMES[i], () => { const B = TB.pistes.actives; B[i] = B[i] ? 0 : 1; if (!B.some(Boolean)) return; TB.pistes.set(B); open('audio'); }, on ? 'on' : '')));
           const four = btn('4 PISTES (T1 T2 T5 T8)', () => { TB.pistes.set([1, 1, 0, 0, 1, 0, 0, 1]); open('audio'); }), all = btn('LES 8 PISTES', () => { TB.pistes.set(null); open('audio'); });
           return line('PISTES ACTIVES', box, all, four, h('span', { class: 'rnote' }, n + ' PISTE(S) ACTIVE(S) · les autres ne calculent plus rien · le moteur de chaque piste (batterie, synthé, ÉCHANTILLONS…) se choisit en touchant son nom (Tn)')); })(),
-        line('MODE ÉCO', ecoSeg, h('span', { class: 'rnote' }, 'POUR LES iPAD QUI CRÉPITENT : SON À 24 kHz, GRAND TAMPON, RÉVERBE PLUS COURTE, 4 VOIX PAR SYNTHÉ, ÉCRAN ALLÉGÉ · LES EXPORTS WAV RESTENT EN QUALITÉ PLEINE')),
+        line('QUALITÉ AUDIO', ecoSeg, h('span', { class: 'rnote' }, 'BASSE = MODE ÉCO (24 kHz, 4 VOIX, RÉVERBE 1,6 s, ÉCRAN ALLÉGÉ) · MOYENNE : 8 VOIX, RÉVERBE 3 s · HAUTE : TOUT · LES EXPORTS WAV RESTENT EN QUALITÉ PLEINE')),
         line('CHARGE', ld),
         h('p', { class: 'rpara' }, 'STABLE (réglage par défaut) laisse au moteur un tampon assez grand pour ne pas craquer quand on touche l’écran. TRÈS STABLE double encore cette marge, pour les iPad les plus anciens. NORMALE et MINIMALE réduisent le délai entre le geste et le son, au risque de craquements. Les compresseurs, le limiteur, les effets de piste et les effets de jeu de TAMBOUR·5 n’anticipent pas : ils n’ajoutent aucun retard. Le chiffre total additionne deux parts : celle de TAMBOUR·5 (le tampon audio, affiché ci-dessus) et celle du système, que le navigateur ne mesure qu’une fois le son lancé. Sous Windows, Chrome passe par le mixeur du système (souvent 10 à 20 ms) ; sur Mac la sortie intégrée ou une interface USB descendent plus bas ; un casque Bluetooth ajoute 100 à 250 ms.'),
         line('VOLUME GÉNÉRAL', slider('fx:mst.vol')),
