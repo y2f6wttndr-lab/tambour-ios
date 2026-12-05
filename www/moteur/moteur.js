@@ -896,7 +896,7 @@ function djCue(k){const D=DJ.d[k];if(!D.n)return;
  // vinyle : le disque ne se déplace pas par logiciel, CUE pose le point à la position de l'aiguille
  if(D.src===1){D.cue=djNow(D);}
  else if(D.src===0&&!D.play){D.cue=djNow(D);}else{djSeek(k,D.cue);if(D.src===0)djPlay(k,0);}emit({type:'dj',k});}
-function djSrc(k,s){const D=DJ.d[k];s=clamp(s|0,0,3);if(s===3)DJ.d.forEach((E,j)=>{if(j!==k&&E.src===3)E.src=0;});D.src=s;if(D.src)D.play=0;if(s===3&&D.pm<3)D.pm=3;if(!D.node)djNode(k);djSend(k,{src:D.src===1?1:0,play:D.play});djXf();emit({type:'dj',k});}
+function djSrc(k,s){const D=DJ.d[k];s=clamp(s|0,0,3);if(s===3)DJ.d.forEach((E,j)=>{if(j!==k&&E.src===3)E.src=0;});D.src=s;if(D.src)D.play=0;if(s===3&&D.pm<3)D.pm=3;if(!D.node)djNode(k);djSend(k,{src:D.src===1?1:0,play:D.play});djXf();emit({type:'dj',k});djAuto();}
 function djHam(on){DJ.ham=on==null?(DJ.ham?0:1):(on?1:0);djXf();emit({type:'dj'});}
 function djPitch(k,p){const D=DJ.d[k];D.pitch=clamp(p,-DJ.range,DJ.range);djSend(k,{rate:djRate(k)});}
 function djSync(k,on){const D=DJ.d[k];D.sync=on==null?(D.sync?0:1):(on?1:0);if(D.sync&&DJ.follow===k)DJ.follow=-1;if(!D.sync){D.corr=1;djSend(k,{corr:1});}djSend(k,{rate:djRate(k)});emit({type:'dj',k});}
@@ -963,17 +963,44 @@ function djInfo(k){const D=DJ.d[k];if(!D.n)return null;const now=ctx?ctx.current
  return{bpm:D.bpm,tempo:D.bpm*Math.abs(v),pos:djNow(D),dur:D.dur,speed:v,dBpm:D.bpm*Math.abs(v)-S.bpm,dPh:playing&&D.bpm?djWrap((djNow(D)-D.b0)/djBeat(D)-(now-g0)/tb):null};}
 // ---- entrée audio (platine USB, carte son) et calibrage du timecode ----
 async function djDevices(){try{const L=await navigator.mediaDevices.enumerateDevices();return L.filter(d=>d.kind==='audioinput').map(d=>({id:d.deviceId,label:d.label||'Entrée audio'}));}catch(e){return[];}}
-async function djInput(dev){if(DJ.stream){DJ.stream.getTracks().forEach(t=>t.stop());DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;
- if(dev===false||dev==null){emit({type:'dj'});return{ok:true,off:1};}
+// [VINYLE] iOS : la page tourne en session « playback » (son gardé en mode silencieux), qui interdit l'enregistrement.
+// Le temps que l'entrée sert, on passe en « play-and-record », puis on revient en « playback ».
+function djSess(rec){try{if(navigator.audioSession&&'type' in navigator.audioSession)navigator.audioSession.type=rec?'play-and-record':'playback';}catch(e){}}
+// [VINYLE] choix automatique : la platine USB (ou la carte son) plutôt que le micro de l'iPad
+const DJMIC=/micro|built-in|intégr|ipad|iphone|headset|casque/i;
+async function djPick(){const L=await djDevices();const u=L.find(d=>/usb|codec|turntable|platine/i.test(d.label))||L.find(d=>d.label&&d.label!=='Entrée audio'&&!DJMIC.test(d.label)&&d.id!=='default'&&d.id!=='communications');return u?u.id:'';}
+function djNeed(){return DJ.d.some(E=>E.src===1||E.src===2);}
+// une platine passe en VINYLE ou THRU : l'entrée s'ouvre seule ; plus aucune n'en a besoin : elle se ferme (le son revient en « playback »)
+function djAuto(){if(djNeed()){if(!DJ.inp)return DJ.opening||djInput(DJ.dev||'auto');return Promise.resolve({ok:true,ch:DJ.ch,label:DJ.label||''});}
+ if(DJ.stream)djInput(false);return Promise.resolve({ok:true,off:1});}
+function djInput(dev){const tok=DJ.inTok=(DJ.inTok||0)+1;const pr=djOpen(dev,tok);if(dev!==false&&dev!=null){DJ.opening=pr;pr.then(()=>{if(DJ.opening===pr)DJ.opening=null;});}return pr;}
+async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t.onended=null;t.stop();});DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;DJ.label='';
+ if(dev===false||dev==null){DJ.dev='';djSess(0);emit({type:'dj'});return{ok:true,off:1};}
  await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
- const c={audio:{channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false}};if(dev)c.audio.deviceId={exact:dev};
- try{DJ.stream=await navigator.mediaDevices.getUserMedia(c);}catch(e){return{ok:false,err:(e&&e.name)||String(e)};}
+ if(!DJ.dcOn){DJ.dcOn=1;try{navigator.mediaDevices.addEventListener('devicechange',djPlug);}catch(e){}}
+ djSess(1);
+ const base={channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+ const get=async(id)=>navigator.mediaDevices.getUserMedia({audio:id?Object.assign({deviceId:{exact:id}},base):base});
+ let st=null,err=null,auto=dev==='auto'||dev==='';
+ // un appareil retenu qui n'est plus là (identifiant périmé, platine débranchée) : on retombe sur le choix automatique
+ if(!auto&&dev){try{st=await get(dev);}catch(e){err=e;auto=true;}}
+ if(auto){const id=await djPick();try{st=await get(id||'');}catch(e){err=e;if(id)try{st=await get('');}catch(e2){err=e2;}}
+  // première ouverture : les noms des appareils n'apparaissent qu'après l'autorisation ; on refait le choix et on bascule sur la platine si besoin
+  if(st&&!id){const id2=await djPick(),t0=st.getAudioTracks()[0],cur=t0&&t0.getSettings?t0.getSettings().deviceId:'';if(id2&&id2!==cur){try{const s2=await get(id2);st.getTracks().forEach(t=>t.stop());st=s2;}catch(e){}}}}
+ if(tok!==DJ.inTok){if(st)st.getTracks().forEach(t=>t.stop());return{ok:false,err:'remplacée'};}
+ if(!st){if(!djNeed())djSess(0);return{ok:false,err:(err&&err.name)||String(err)};}
+ DJ.stream=st;if(!auto&&dev)DJ.dev=dev;
  // branchement d'une platine USB : iOS change la session audio (enregistrement) et peut suspendre le moteur ; on le relance dès qu'il s'arrête
  if(!ctx._tbRes){ctx._tbRes=1;ctx.addEventListener('statechange',()=>{if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume().catch(()=>{});});}
  if(ctx.state!=='running')ctx.resume().catch(()=>{});
- DJ.inp=ctx.createMediaStreamSource(DJ.stream);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
- const tr=DJ.stream.getAudioTracks()[0],st=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=st.channelCount||DJ.inp.channelCount||0;
- emit({type:'dj'});return{ok:true,ch:DJ.ch,label:tr?tr.label:''};}
+ DJ.inp=ctx.createMediaStreamSource(st);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
+ const tr=st.getAudioTracks()[0],se=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=se.channelCount||DJ.inp.channelCount||0;DJ.label=tr?tr.label:'';
+ // platine débranchée : l'entrée se ferme ; elle se rouvrira seule quand un appareil revient (djPlug)
+ if(tr)tr.onended=()=>{if(DJ.stream!==st)return;try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;DJ.stream=null;DJ.ch=0;DJ.label='';emit({type:'dj'});djPlug();};
+ emit({type:'dj'});return{ok:true,ch:DJ.ch,label:DJ.label};}
+// un appareil audio arrive ou part : si une platine attend l'entrée, on rouvre sur le meilleur appareil (sans rien refaire s'il est déjà pris)
+function djPlug(){clearTimeout(DJ.plT);DJ.plT=setTimeout(async()=>{if(!djNeed()||DJ.opening)return;const id=await djPick(),t=DJ.stream&&DJ.stream.getAudioTracks()[0];
+ if(t&&t.readyState==='live'&&(!id||(t.getSettings&&t.getSettings().deviceId===id)))return;djInput(DJ.dev||'auto');},600);}
 function djCalibrate(k){if(!ctx)return false;DJ.cal={k:k|0,t0:ctx.currentTime,s:0,m:0};return true;}
 function djCarrier(f0,dir){if(f0)DJ.f0=f0;if(dir)DJ.dir=dir<0?-1:1;for(let k=0;k<2;k++)djSend(k,{f0:DJ.f0,dir:DJ.dir});emit({type:'dj'});}
 // pour les tests et les sources internes : brancher un nœud audio à la place de l'entrée
@@ -1093,7 +1120,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  dj:{fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,FX:{get slot(){return DJFX.slot},get on(){return DJFX.on},get x(){return DJFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:djfxSet,place:djfxPlace,kill:djfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},
   get xf(){return DJ.xf},setXf:x=>{DJ.xf=clamp(x);djXf();},get curve(){return DJ.curve},setCurve:c=>{DJ.curve=c?1:0;djXf();},get range(){return DJ.range},setRange:r=>{DJ.range=r;},
-  get followed(){return DJ.follow},input:djInput,inputNode:djInputNode,devices:djDevices,get inputOn(){return !!DJ.inp},get inputCh(){return DJ.ch},
+  get followed(){return DJ.follow},input:djInput,autoInput:djAuto,inputNode:djInputNode,devices:djDevices,get inputOn(){return !!DJ.inp},get inputLabel(){return DJ.label||""},get inputOpening(){return !!DJ.opening},get inputCh(){return DJ.ch},
   calibrate:djCalibrate,get calibrating(){return !!DJ.cal},carrier:djCarrier,get f0(){return DJ.f0},get dir(){return DJ.dir}},
  couches:{W:LAY_W,all:()=>layFix(),get:(i,k)=>layFix()[i][k],has:layHas,toggle:layToggle,set:laySet,step:layStep,clear:layClear,fill:on=>{LAYS.fill=on?1:0;emit({type:'lay'});},get filling(){return LAYS.fill}},
  // [LINK] position du transport (en temps, à l'heure de rendu) et décalage du transport (secondes, positif = plus tard)
