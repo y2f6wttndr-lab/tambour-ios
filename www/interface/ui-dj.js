@@ -88,10 +88,12 @@ const DJUI = (() => {
     const bv = h('span', { class: 'dj-bv' }, '—'), bwarn = h('span', { class: 'dj-bwarn' }, 'BPM NON TROUVÉ · TAP OU SAISIE');
     const bstep = (db) => () => { const d = D(); if (!d.n) return; TB.dj.setBpm(k, (d.bpm || 120) + db); };
     const bb = (t, fn) => { const b = h('button', { class: 'dj-bb', type: 'button' }, t); b.addEventListener('click', fn); return b; };
-    const nud = (t, s) => { const b = h('button', { class: 'dj-bb dj-nud', type: 'button' }, t); let iv = 0; const go = () => TB.dj.nudge(k, s);
-      const stop = () => { clearInterval(iv); iv = 0; };
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); go(); stop(); iv = setInterval(go, 70); }); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop); return b; };
-    const bpmRow = h('div', { class: 'dj-bpmrow' }, bb('−.1', bstep(-0.1)), bb('−.01', bstep(-0.01)), bv, bb('+.01', bstep(0.01)), bb('+.1', bstep(0.1)), bb('TAP', () => TB.dj.tap(k)), nud('◀', 1), nud('▶', -1), bwarn);
+    // ◀ retenir le disque, ▶ le pousser : la platine ralentit ou accélère tant qu'on garde le doigt dessus
+    const nud = (t, s, lab) => { const b = h('button', { class: 'dj-bb dj-nud', type: 'button', 'aria-label': lab }, t);
+      const stop = () => { if (!b._on) return; b._on = 0; b.classList.remove('on'); TB.dj.bend(k, 0); };
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) { /* rien */ } b._on = 1; b.classList.add('on'); TB.dj.bend(k, s); });
+      b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('lostpointercapture', stop); return b; };
+    const bpmRow = h('div', { class: 'dj-bpmrow' }, bb('−.1', bstep(-0.1)), bb('−.01', bstep(-0.01)), bv, bb('+.01', bstep(0.01)), bb('+.1', bstep(0.1)), bb('TAP', () => TB.dj.tap(k)), nud('◀', -1, 'Retenir le disque'), nud('▶', 1, 'Pousser le disque'), bwarn);
     const el = h('div', { class: 'dj-deck kb-scr' }, h('div', { class: 'dj-hd' }, h('span', { class: 'dj-l' }, AB[k]), h('div', { class: 'dj-id' }, nm, sub), bpm, load), ov,
       h('div', { class: 'dj-ctl' }, play, cue, syn, fxk, kp, kv), bpmRow, h('div', { class: 'dj-modes' }, srcBox, modeBox), padBox, layBox, file, h('div', { class: 'rglass' }));
     let sig = '';
