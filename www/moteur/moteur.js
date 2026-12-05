@@ -968,6 +968,9 @@ async function djInput(dev){if(DJ.stream){DJ.stream.getTracks().forEach(t=>t.sto
  await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
  const c={audio:{channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false}};if(dev)c.audio.deviceId={exact:dev};
  try{DJ.stream=await navigator.mediaDevices.getUserMedia(c);}catch(e){return{ok:false,err:(e&&e.name)||String(e)};}
+ // branchement d'une platine USB : iOS change la session audio (enregistrement) et peut suspendre le moteur ; on le relance dès qu'il s'arrête
+ if(!ctx._tbRes){ctx._tbRes=1;ctx.addEventListener('statechange',()=>{if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume().catch(()=>{});});}
+ if(ctx.state!=='running')ctx.resume().catch(()=>{});
  DJ.inp=ctx.createMediaStreamSource(DJ.stream);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
  const tr=DJ.stream.getAudioTracks()[0],st=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=st.channelCount||DJ.inp.channelCount||0;
  emit({type:'dj'});return{ok:true,ch:DJ.ch,label:tr?tr.label:''};}
