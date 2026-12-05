@@ -14,6 +14,19 @@ const DJUI = (() => {
   const AB = 'AB', COLS = ['#E8343B', '#F28C28', '#F5D03B', '#46C35A', '#33C8D8', '#3F7CF0', '#9B5CF0', '#E85CB4'];
   const PMODES = ['HOT CUE', 'BOUCLE', 'ROLL', 'PATTERNS', 'CLAVIER', 'FX', 'COUCHES'], SRCS = ['MORCEAU', 'VINYLE', 'THRU', 'TAMBOUR'];
   const PREF = 'tambour5.dj.v1';
+  // [VINYLE] app iPad : le timecode est lu par le module natif (entrée USB en stéréo, sans le traitement de la voix de WebKit)
+  (() => {
+    const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+    if (!NP || !NP.tcStart || !NP.addListener || !TB.dj.useNative) return;
+    try { NP.addListener('tc', (e) => TB.dj.ext(e)); NP.addListener('tcerr', (e) => TB.dj.extErr(e)); } catch (e) { return; }
+    // ancienne app sans cette fonction : on retombe sur l'entrée de la page (fallback)
+    const old = (e) => e && (e.code === 'UNIMPLEMENTED' || /not implemented|unimplemented|n.est pas implément/i.test(e.message || ''));
+    TB.dj.useNative({
+      start: (o) => NP.tcStart(o).then((r) => ({ ok: true, label: r.input, ch: r.channels }), (e) => ({ ok: false, err: (e && e.message) || String(e), fallback: old(e) })),
+      stop: () => NP.tcStop().catch(() => {}),
+      set: (o) => NP.tcSet(o).catch(() => {}),
+    });
+  })();
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { return {}; } })();
   const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch (e) { /* rien */ } };
   const fmtT = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };

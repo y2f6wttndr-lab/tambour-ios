@@ -950,7 +950,7 @@ const djWrap=x=>x-Math.round(x);                         // écart de phase rame
 function djTick(){if(!ctx)return;const now=ctx.currentTime;let shifted=false;
  // calibrage du timecode : fréquence de la porteuse mesurée pendant 1,5 s de lecture normale (33 tours, pitch à 0)
  if(DJ.cal){const C=DJ.cal,D=DJ.d[C.k];C.s+=D.hz;C.m++;if(now-C.t0>1.5){const f=C.s/Math.max(1,C.m);DJ.cal=null;
-   if(Math.abs(f)>250&&Math.abs(f)<6000){DJ.f0=Math.abs(f);DJ.dir=f<0?-1:1;for(let j=0;j<2;j++)djSend(j,{f0:DJ.f0,dir:DJ.dir});emit({type:'dj',cal:1,f0:DJ.f0,dir:DJ.dir});}
+   if(Math.abs(f)>250&&Math.abs(f)<6000){DJ.f0=Math.abs(f);DJ.dir=f<0?-1:1;for(let j=0;j<2;j++)djSend(j,{f0:DJ.f0,dir:DJ.dir});djNatSet();emit({type:'dj',cal:1,f0:DJ.f0,dir:DJ.dir});}
    else emit({type:'dj',cal:0,f:f});}}
  const g0=master.next-master.tick*base16(),tb=4*base16(),phT=(now-g0)/tb;
  for(let k=0;k<2;k++){const D=DJ.d[k];if(!D.node||!D.n)continue;
@@ -980,16 +980,28 @@ const DJMIC=/micro|built-in|intégr|ipad|iphone|headset|casque/i;
 async function djPick(){const L=await djDevices();const u=L.find(d=>/usb|codec|turntable|platine/i.test(d.label))||L.find(d=>d.label&&d.label!=='Entrée audio'&&!DJMIC.test(d.label)&&d.id!=='default'&&d.id!=='communications');return u?u.id:'';}
 // décodeurs timecode remis à zéro quand l'entrée change : sans cela, le morceau chargé saute au rebranchement
 function djTcReset(){DJ.d.forEach(D=>{if(D.node)D.node.port.postMessage({y:'tcreset'});});}
+// [VINYLE] app iPad : le module natif lit la platine USB lui-même (getUserMedia de WebKit : traitement de la voix, mono, micro gardé).
+// Fournisseur : {start({f0,dir}) → Promise<{ok,label,ch,err,fallback}>, stop(), set({f0,dir})} ; la vitesse arrive par djExt (~100 Hz).
+function djNative(pv){DJ.nat=pv||null;}
+function djExtSend(m){DJ.d.forEach(D=>{if(D.node)D.node.port.postMessage(m);});}
+function djExt(e){if(!DJ.natOn||!e)return;const m={y:'ext',on:1,v:+e.v||0,q:e.q|0,hz:+e.hz||0,lev:+e.lev||0};DJ.d.forEach(D=>{if(D.node&&D.src===1)D.node.port.postMessage(m);});}
+function djExtErr(e){if(!DJ.natOn)return;DJ.natOn=false;DJ.label='';DJ.ch=0;djExtSend({y:'ext',on:0});emit({type:'dj',err:(e&&e.err)||'ENTRÉE PERDUE'});djPlug();}
+function djNatSet(){if(DJ.natOn&&DJ.nat&&DJ.nat.set)try{DJ.nat.set({f0:DJ.f0,dir:DJ.dir});}catch(e){}}
 function djNeed(){return DJ.d.some(E=>E.src===1||E.src===2);}
 // une platine passe en VINYLE ou THRU : l'entrée s'ouvre seule ; plus aucune n'en a besoin : elle se ferme (le son revient en « playback »)
-function djAuto(){if(djNeed()){if(!DJ.inp)return DJ.opening||djInput(DJ.dev||'auto');return Promise.resolve({ok:true,ch:DJ.ch,label:DJ.label||''});}
- if(DJ.stream)djInput(false);return Promise.resolve({ok:true,off:1});}
+function djAuto(){if(djNeed()){if(!DJ.inp&&!DJ.natOn)return DJ.opening||djInput(DJ.dev||'auto');return Promise.resolve({ok:true,ch:DJ.ch,label:DJ.label||''});}
+ if(DJ.stream||DJ.natOn)djInput(false);return Promise.resolve({ok:true,off:1});}
 function djInput(dev){const tok=DJ.inTok=(DJ.inTok||0)+1;const pr=djOpen(dev,tok);if(dev!==false&&dev!=null){DJ.opening=pr;pr.then(()=>{if(DJ.opening===pr)DJ.opening=null;});}return pr;}
-async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t.onended=null;t.stop();});DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;DJ.label='';djTcReset();
+async function djOpen(dev,tok){if(DJ.natOn){DJ.natOn=false;try{DJ.nat.stop();}catch(e){}djExtSend({y:'ext',on:0});}if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t.onended=null;t.stop();});DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;DJ.label='';djTcReset();
  if(dev===false||dev==null){DJ.dev='';djSess(0);emit({type:'dj'});return{ok:true,off:1};}
  await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
  if(!DJ.dcOn){DJ.dcOn=1;try{navigator.mediaDevices.addEventListener('devicechange',djPlug);}catch(e){}}
  djSess(1);
+ // app iPad : lecture native en automatique ; si le module natif n'a pas cette fonction (ancienne app), on passe par getUserMedia
+ if(DJ.nat&&(dev==='auto'||dev==='')){await new Promise(r=>setTimeout(r,150));let r;try{r=await DJ.nat.start({f0:DJ.f0,dir:DJ.dir});}catch(e){r={ok:false,err:(e&&e.message)||String(e)};}
+  if(tok!==DJ.inTok){if(r&&r.ok)try{DJ.nat.stop();}catch(e){}return{ok:false,err:'remplacée'};}
+  if(r&&r.ok){DJ.natOn=true;DJ.label=(r.label||'PLATINE USB')+' · NATIF';DJ.ch=r.ch|0;emit({type:'dj'});return{ok:true,ch:DJ.ch,label:DJ.label,natif:1};}
+  if(!(r&&r.fallback)){if(!djNeed())djSess(0);return{ok:false,err:(r&&r.err)||'PLATINE USB NON TROUVÉE'};}}
  const base={channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false};
  const get=async(id)=>navigator.mediaDevices.getUserMedia({audio:id?Object.assign({deviceId:{exact:id}},base):base});
  let st=null,err=null,auto=dev==='auto'||dev==='';
@@ -1015,10 +1027,10 @@ async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t
  if(tr)tr.onended=()=>{if(DJ.stream!==st)return;try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;DJ.stream=null;DJ.ch=0;DJ.label='';djTcReset();emit({type:'dj'});djPlug();};
  emit({type:'dj'});return{ok:true,ch:DJ.ch,label:DJ.label};}
 // un appareil audio arrive ou part : si une platine attend l'entrée, on rouvre sur le meilleur appareil (sans rien refaire s'il est déjà pris)
-function djPlug(){clearTimeout(DJ.plT);DJ.plT=setTimeout(async()=>{if(!djNeed()||DJ.opening)return;const id=await djPick(),t=DJ.stream&&DJ.stream.getAudioTracks()[0];
+function djPlug(){clearTimeout(DJ.plT);DJ.plT=setTimeout(async()=>{if(!djNeed()||DJ.opening||DJ.natOn)return;const id=await djPick(),t=DJ.stream&&DJ.stream.getAudioTracks()[0];
  if(t&&t.readyState==='live'&&(!id||(t.getSettings&&t.getSettings().deviceId===id)))return;djInput(DJ.dev||'auto');},600);}
 function djCalibrate(k){if(!ctx)return false;DJ.cal={k:k|0,t0:ctx.currentTime,s:0,m:0};return true;}
-function djCarrier(f0,dir){if(f0)DJ.f0=f0;if(dir)DJ.dir=dir<0?-1:1;for(let k=0;k<2;k++)djSend(k,{f0:DJ.f0,dir:DJ.dir});emit({type:'dj'});}
+function djCarrier(f0,dir){if(f0)DJ.f0=f0;if(dir)DJ.dir=dir<0?-1:1;for(let k=0;k<2;k++)djSend(k,{f0:DJ.f0,dir:DJ.dir});djNatSet();emit({type:'dj'});}
 // pour les tests et les sources internes : brancher un nœud audio à la place de l'entrée
 function djInputNode(nd){if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}}DJ.inp=nd;DJ.ch=2;for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);if(nd){nd.connect(DJ.d[k].node);nd.connect(DJ.d[k].thru);}}}
 /* TAMBOUR·5 — moteur · Bibliothèque : KITS, PATTERNS et SONGS rangés par nom dans IndexedDB (bien plus grand que localStorage).
@@ -1136,7 +1148,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  dj:{fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,bend:djBend,FX:{get slot(){return DJFX.slot},get on(){return DJFX.on},get x(){return DJFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:djfxSet,place:djfxPlace,kill:djfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},
   get xf(){return DJ.xf},setXf:x=>{DJ.xf=clamp(x);djXf();},get curve(){return DJ.curve},setCurve:c=>{DJ.curve=c?1:0;djXf();},get range(){return DJ.range},setRange:r=>{DJ.range=r;},
-  get followed(){return DJ.follow},input:djInput,autoInput:djAuto,inputNode:djInputNode,devices:djDevices,get inputOn(){return !!DJ.inp},get inputLabel(){return DJ.label||""},get inputOpening(){return !!DJ.opening},get inputCh(){return DJ.ch},
+  get followed(){return DJ.follow},input:djInput,autoInput:djAuto,inputNode:djInputNode,devices:djDevices,get inputOn(){return !!DJ.inp||!!DJ.natOn},get inputNative(){return !!DJ.natOn},useNative:djNative,ext:djExt,extErr:djExtErr,get inputLabel(){return DJ.label||""},get inputOpening(){return !!DJ.opening},get inputCh(){return DJ.ch},
   calibrate:djCalibrate,get calibrating(){return !!DJ.cal},carrier:djCarrier,get f0(){return DJ.f0},get dir(){return DJ.dir}},
  couches:{W:LAY_W,all:()=>layFix(),get:(i,k)=>layFix()[i][k],has:layHas,toggle:layToggle,set:laySet,step:layStep,clear:layClear,fill:on=>{LAYS.fill=on?1:0;emit({type:'lay'});},get filling(){return LAYS.fill}},
  // [LINK] position du transport (en temps, à l'heure de rendu) et décalage du transport (secondes, positif = plus tard)
