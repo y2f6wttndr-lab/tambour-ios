@@ -211,22 +211,21 @@ const DJUI = (() => {
   function inputPop(anchor) {
     pop(anchor, (p) => {
       p.classList.add('wide');
-      const body = h('div', {}), live = h('div', { class: 'pop-s dj-live' }, '');
-      p.append(h('div', { class: 'pop-t' }, 'ENTRÉE · VINYLE TIMECODE'), body, live);
+      const body = h('div', {}), live = h('div', { class: 'pop-s dj-live' }, ''), routeEl = h('div', { class: 'pop-s' }, '');
+      p.append(h('div', { class: 'pop-t' }, 'ENTRÉE · VINYLE TIMECODE'), live, routeEl, body);
+      // app iPad : la route choisie par iOS (d'où vient l'entrée, où part la sortie), relue en direct
+      const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+      let rT = 0;
+      const route = async () => { if (!NP || !NP.audioRoute) return; try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name).join(', ') : '—').toUpperCase();
+        routeEl.textContent = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs); } catch (e) { /* module natif absent */ } };
       const draw = async () => {
         body.textContent = '';
         const devs = await TB.dj.devices();
-        // app iPad : la route choisie par iOS (où partent l'entrée et la sortie), pour voir si la platine USB prend aussi le son
-        const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
-        let route = '';
-        if (NP && NP.audioRoute) try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name).join(', ') : '—').toUpperCase();
-          route = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs); } catch (e) { /* module natif absent */ }
         const sel = h('select', { class: 'mem-in' }, h('option', { value: '' }, 'AUTOMATIQUE (PLATINE USB EN PRIORITÉ)'), ...devs.map((d) => h('option', { value: d.id }, d.label)));
         sel.value = prefs.dev && devs.some((d) => d.id === prefs.dev) ? prefs.dev : '';
         const go = async () => { prefs.dev = sel.value; savePrefs(); const r = await TB.dj.input(sel.value || 'auto'); toast(r.ok ? 'ENTRÉE BRANCHÉE' + (r.label ? ' : ' + r.label.toUpperCase() : '') + (r.ch === 1 ? ' · MONO : LE TIMECODE DEMANDE LES DEUX CANAUX (STÉRÉO)' : '') : 'ENTRÉE REFUSÉE (' + r.err + ')'); draw(); };
         body.append(h('div', { class: 'pop-row' }, sel, pbtn(TB.dj.inputOn ? 'REBRANCHER' : 'BRANCHER', go), TB.dj.inputOn ? pbtn('DÉBRANCHER', async () => { await TB.dj.input(false); draw(); }) : ''),
           h('div', { class: 'pop-s' }, TB.dj.inputOn ? 'EN COURS : ' + (TB.dj.inputLabel || 'ENTRÉE PAR DÉFAUT').toUpperCase() + ' · ' + (TB.dj.inputCh || '?') + ' CANAUX' : 'AUCUNE ENTRÉE OUVERTE'),
-          route ? h('div', { class: 'pop-s' }, route) : '',
           h('div', { class: 'pop-s' }, 'TIMECODE : PORTEUSE ' + Math.round(TB.dj.f0) + ' HZ · SENS ' + (TB.dj.dir > 0 ? 'NORMAL' : 'INVERSÉ')),
           h('div', { class: 'pop-row' },
             pbtn('CALIBRER (VINYLE À 33 TOURS, PITCH À 0, 2 S)', () => { if (!TB.dj.inputOn) { toast('BRANCHEZ D’ABORD L’ENTRÉE'); return; } TB.dj.calibrate(0); toast('CALIBRAGE… LAISSEZ TOURNER LE VINYLE'); setTimeout(() => { prefs.f0 = TB.dj.f0; prefs.dir = TB.dj.dir; savePrefs(); draw(); }, 1800); }),
@@ -235,10 +234,13 @@ const DJUI = (() => {
           h('div', { class: 'pop-s' }, 'PASSEZ LA PLATINE A OU B EN « VINYLE » : L’ENTRÉE S’OUVRE SEULE SUR LA PLATINE USB. ELLE DOIT ARRIVER EN STÉRÉO, SANS TRAITEMENT.'));
       };
       draw();
-      const tick = () => { if (!p.isConnected) return; const d = TB.dj.deck(0), db = d.ref > 0 ? 10 * Math.log10(d.lev / d.ref + 1e-12) : -99;
-        live.textContent = TB.dj.inputOn ? 'SIGNAL ' + Math.round(Math.abs(d.hz)) + ' HZ · NIVEAU ' + (db > -60 ? Math.round(db) + ' DB' : '—') + ' · VITESSE ' + fr(d.tc * 100, 1) + ' %' + (TB.dj.calibrating ? ' · CALIBRAGE…' : '') : 'ENTRÉE NON BRANCHÉE';
+      const Q = ['PAS DE TIMECODE', 'MONO : VITESSE SEULEMENT, PAS DE MARCHE ARRIÈRE', 'STÉRÉO : AVANT ET ARRIÈRE'];
+      const tick = () => { if (!p.isConnected) return;
+        const kk = TB.dj.deck(0).src !== 1 && TB.dj.deck(1).src === 1 ? 1 : 0, d = TB.dj.deck(kk), db = d.lev > 0 ? 10 * Math.log10(d.lev) : -99;
+        live.textContent = TB.dj.inputOn ? 'PLATINE ' + AB[kk] + ' · ' + Q[d.q | 0] + ' · ' + Math.round(Math.abs(d.hz || 0)) + ' HZ · NIVEAU ' + (db > -90 ? Math.round(db) + ' DB' : '—') + ' · VITESSE ' + fr((d.tc || 0) * 100, 1) + ' %' + (TB.dj.calibrating ? ' · CALIBRAGE…' : '') : 'ENTRÉE NON BRANCHÉE';
+        const now = performance.now(); if (now - rT > 1500) { rT = now; route(); }
         setTimeout(tick, 120); };
-      tick();
+      setTimeout(tick, 0);   // la bulle n'est dans la page qu'après sa construction
     });
   }
 

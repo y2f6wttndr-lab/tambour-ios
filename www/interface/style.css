@@ -239,6 +239,7 @@ canvas.spark { width: 58px; height: 14px; position: relative; filter: drop-shado
 /* ---------- bulles (papier) ---------- */
 .pop { position: absolute; z-index: 20; min-width: 220px; max-width: 560px; box-sizing: border-box; padding: 12px 14px 14px; border-radius: 6px; font-family: var(--lbl); color: #1E1E1E;
   background: #EFE7D5 url(img/papier.jpg) 0 0 / 300px 300px; box-shadow: 0 12px 30px rgba(0,0,0,.45), 0 0 0 1px rgba(60,45,30,.35), inset 0 1px 0 rgba(255,255,255,.7); }
+.pop { max-height: 804px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .pop.wide { width: 540px; }
 .pop.picker { width: 780px; max-width: 780px; }
 .pop-t { font: 800 14px var(--lbl); letter-spacing: .07em; margin-bottom: 4px; }

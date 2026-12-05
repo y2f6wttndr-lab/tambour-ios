@@ -177,11 +177,18 @@ const UI = (() => {
     build(p);
     U.app.append(p); popEl = p;
     const a = anchor ? local(anchor) : { x: 590, y: 300, w: 0, h: 0 };
-    const pw = p.offsetWidth, ph = p.offsetHeight;
-    let x = a.x + a.w / 2 - pw / 2, y = a.y + a.h + 8;
-    if (y + ph > 810) y = a.y - ph - 8;
-    if (y < 8) y = Math.max(8, Math.min(810 - ph, 410 - ph / 2));
-    p.style.left = Math.round(clamp(x, 8, 1172 - pw)) + 'px'; p.style.top = Math.round(y) + 'px';
+    // placée puis replacée à chaque changement de taille : certaines bulles se remplissent après coup (liste des entrées audio…)
+    // et ne doivent jamais sortir de l'écran ; trop hautes, elles défilent (max-height dans style.css)
+    const place = () => {
+      if (!p.isConnected) return;
+      const pw = p.offsetWidth, ph = p.offsetHeight;
+      let x = a.x + a.w / 2 - pw / 2, y = a.y + a.h + 8;
+      if (y + ph > 812) y = a.y - ph - 8;
+      if (y < 8) y = Math.max(8, Math.min(812 - ph, 410 - ph / 2));
+      p.style.left = Math.round(clamp(x, 8, 1172 - pw)) + 'px'; p.style.top = Math.round(Math.max(8, y)) + 'px';
+    };
+    place();
+    if (window.ResizeObserver) new ResizeObserver(place).observe(p); else setTimeout(place, 300);
     return p;
   }
   // menu d'un réglage : MIDI learn, oubli, valeur par défaut

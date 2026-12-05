@@ -787,25 +787,45 @@ registerProcessor('tb-mst',TBMst);
 // src 1 = vinyle timecode sur l'entrée (mode relatif : seules la vitesse et le sens comptent, quel que soit le format du timecode).
 //   Décodage : les deux canaux du timecode sont deux sinus en quadrature ; la phase atan2(G, D) tourne à f0 × vitesse.
 //   f0 (fréquence de la porteuse à 33 tours, pitch à 0) et dir (sens) viennent du calibrage (1000 Hz Serato, 2000 Hz Traktor).
+//   iOS (WebKit) ne garantit pas la stéréo : canal gauche seul, ou le même signal sur les deux. Les deux canaux sont comparés
+//   (corrélation, équilibre) ; sans vraie quadrature, la vitesse vient de la période de la porteuse (passages par zéro) : mode MONO,
+//   vitesse et arrêt seulement, pas de marche arrière. Le bruit (micro, aiguille levée) ne fait pas bouger le morceau : niveau minimal
+//   et périodes régulières exigés. q : 0 pas de timecode, 1 mono, 2 stéréo.
 // corr multiplie la vitesse (SYNC : la platine suit le tempo de TAMBOUR, même au vinyle) ; shift recale la position (phase).
 class TBDeck extends AudioWorkletProcessor{
  constructor(){super();this.L=null;this.R=null;this.n=0;this.sr=SR;this.pos=0;this.mot=0;this.rate=1;this.play=0;this.src=0;this.corr=1;this.lp=null;this.vol=1;
-  this.f0=1000;this.dir=1;this.ph=0;this.tc=0;this.hz=0;this.hl=0;this.hr=0;this.el=1e-6;this.er=1e-6;this.ref=1e-6;this.lev=0;this.k=0;this.end=0;
+  this.f0=1000;this.dir=1;this.k=0;this.end=0;this.tcReset();
   this.port.onmessage=(e)=>{const m=e.data;
    if(m.y==='load'){this.L=m.L;this.R=m.R||m.L;this.n=this.L.length;this.sr=m.sr;this.pos=0;this.lp=null;this.end=0;}
    else if(m.y==='set')Object.assign(this,m.o);
    else if(m.y==='seek'){this.pos=clamp(m.p,0,Math.max(0,this.n-2));this.end=0;}
    else if(m.y==='shift')this.pos=clamp(this.pos+m.d,0,Math.max(0,this.n-2));
-   else if(m.y==='loop')this.lp=m.a==null?null:{a:m.a,b:m.b};};}
+   else if(m.y==='loop')this.lp=m.a==null?null:{a:m.a,b:m.b};
+   else if(m.y==='tcreset')this.tcReset();};}
+ // décodeur remis à zéro (entrée branchée, débranchée ou changée) ; ~40 ms sans décoder, le temps que le signal se pose
+ tcReset(){this.ph=0;this.tc=0;this.hz=0;this.hl=0;this.hr=0;this.el=1e-6;this.er=1e-6;this.xc=0;this.qs=.5;this.ref=1e-6;this.lev=0;this.q=0;
+  this.ix=0;this.zs=0;this.zt=0;this.zp=0;this.arm=0;this.mv=0;this.hold=2048;}
  process(ins,outs){const O=outs[0],oL=O[0],oR=O[1]||O[0],I=ins[0],N=oL.length,L=this.L,R=this.R,n=this.n;
   const iL=I&&I[0],iR=I&&(I[1]||I[0]),vin=this.src===1&&!!iL;
   const ka=1-Math.exp(-1/(SR*(this.play?.12:.22))),kt=1-Math.exp(-1/(SR*.003)),kh=1-Math.exp(-2*Math.PI*40/SR),ke=1-Math.exp(-1/(SR*.01)),kr=1-Math.exp(-1/(SR*4)),rs=this.sr/SR,w=2*Math.PI*this.f0/SR;
   for(let j=0;j<N;j++){let sp;
    if(vin){// timecode : passe-haut, niveau de chaque canal, phase, vitesse instantanée lissée ; en dessous du seuil (aiguille levée, platine arrêtée) : vitesse 0
     let l=iL[j],r=iR[j];this.hl+=kh*(l-this.hl);this.hr+=kh*(r-this.hr);l-=this.hl;r-=this.hr;
-    this.el+=ke*(l*l-this.el);this.er+=ke*(r*r-this.er);const e=this.el+this.er;this.ref=Math.max(e,this.ref+(e-this.ref)*kr);
+    this.el+=ke*(l*l-this.el);this.er+=ke*(r*r-this.er);this.xc+=ke*(l*r-this.xc);const e=this.el+this.er;this.ref=Math.max(e,this.ref+(e-this.ref)*kr);
     const ph=Math.atan2(l/Math.sqrt(this.el+1e-12),r/Math.sqrt(this.er+1e-12));let d=ph-this.ph;if(d>Math.PI)d-=2*Math.PI;else if(d<-Math.PI)d+=2*Math.PI;this.ph=ph;
-    const on=e>this.ref*3e-4&&e>1e-9;this.tc+=kt*((on?d/w*this.dir:0)-this.tc);this.hz+=ke*((on?d*SR/(2*Math.PI):0)-this.hz);this.lev=e;sp=this.tc*this.corr;}
+    // vraie stéréo : canaux décorrélés (quadrature) et de niveaux voisins
+    const cr=Math.abs(this.xc)/Math.sqrt(this.el*this.er+1e-24),bl=Math.min(this.el,this.er)/(Math.max(this.el,this.er)+1e-24);
+    this.qs+=ke*((cr<.5&&bl>.1?1:0)-this.qs);const st=this.qs>.5;
+    // mono : passages par zéro montants (hystérésis à 25 % du niveau) sur le canal le plus fort ; deux périodes voisines exigées
+    const x=this.el>=this.er?l:r,a=.25*Math.sqrt(Math.max(this.el,this.er));this.ix++;if(x<-a)this.arm=1;
+    if(this.arm&&this.zs<=0&&x>0){const t=this.ix-1+this.zs/(this.zs-x),per=t-this.zt;this.zt=t;this.arm=0;
+     if(per>1.5){const ok=this.zp>0&&Math.abs(per-this.zp)<.2*this.zp,f=SR/per;this.zp=per;if(ok)this.mv=f<3*this.f0&&f>.05*this.f0?f/this.f0:0;}}
+    if(this.ix-this.zt>SR/(.05*this.f0)){this.mv=0;this.zp=0;}this.zs=x;
+    if(this.hold>0)this.hold--;
+    const on=!this.hold&&e>this.ref*3e-4&&e>2e-6,v=st?d/w*this.dir:this.mv,f=st?d*SR/(2*Math.PI):this.mv*this.f0;
+    this.tc+=kt*((on?v:0)-this.tc);this.hz+=ke*((on?f:0)-this.hz);this.lev=e;this.q=on?(st?2:this.mv?1:0):0;sp=this.tc*this.corr;}
+   // VINYLE sans entrée (débranchée) : la platine est à l'arrêt, sans glisser
+   else if(this.src===1){this.mot=0;this.tc=0;sp=0;}
    else{this.mot+=ka*((this.play?this.rate:0)-this.mot);sp=this.mot*this.corr;}
    let y0=0,y1=0;
    if(L&&n>3){let p=this.pos;
@@ -818,7 +838,7 @@ class TBDeck extends AudioWorkletProcessor{
      xm=R[a0];x0=R[i];x1=R[a2];x2=R[a3];c=(x1-xm)*.5;v=x0-x1;ww=c+v;a=ww+v+(x2-x0)*.5;b=ww+a;y1=(((a*f-b)*f+c)*f+x0)*g;}
     this.pos=p+sp*rs;}
    oL[j]=y0*this.vol;oR[j]=y1*this.vol;this.sp=sp;}
-  if(++this.k>=8){this.k=0;this.port.postMessage({y:'st',pos:this.pos,sp:this.sp,tc:this.tc,hz:this.hz,lev:this.lev,ref:this.ref,t:currentTime});}
+  if(++this.k>=8){this.k=0;this.port.postMessage({y:'st',pos:this.pos,sp:this.sp,tc:this.tc,hz:this.hz,lev:this.lev,ref:this.ref,q:this.q,t:currentTime});}
   return true;}}
 registerProcessor('tb-deck',TBDeck);
 

@@ -822,7 +822,7 @@ function djRate(k){const D=DJ.d[k];return(D.sync&&D.bpm?S.bpm/D.bpm:1+D.pitch)*(
 function djNode(k){const D=DJ.d[k];if(D.node)return D.node;if(!ctx||!LIVE)return null;const c=LIVE.c;
  const nd=new AudioWorkletNode(c,'tb-deck',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',channelInterpretation:'discrete'});
  const vg=c.createGain(),xg=c.createGain(),th=c.createGain();th.gain.value=0;nd.connect(vg);th.connect(vg);vg.connect(xg);const dry=c.createGain(),fxs=c.createGain();fxs.gain.value=0;xg.connect(dry);dry.connect(LIVE.djb||LIVE.sum);xg.connect(fxs);if(LIVE.djfxIn)fxs.connect(LIVE.djfxIn);D.thru=th;D.dry=dry;D.fxs=fxs;
- nd.port.onmessage=e=>{const m=e.data;if(m.y==='st'){D.pos=m.pos;D.sp=m.sp;D.tc=m.tc;D.hz=m.hz;D.lev=m.lev;D.ref=m.ref;D.t=m.t;}
+ nd.port.onmessage=e=>{const m=e.data;if(m.y==='st'){D.pos=m.pos;D.sp=m.sp;D.tc=m.tc;D.hz=m.hz;D.lev=m.lev;D.ref=m.ref;D.q=m.q|0;D.t=m.t;}
   else if(m.y==='end'){D.play=0;emit({type:'dj',k,end:1});}};
  D.node=nd;D.vg=vg;D.xg=xg;vg.gain.value=D.vl;
  nd.port.postMessage({y:'set',o:{f0:DJ.f0,dir:DJ.dir,src:D.src===1?1:0,rate:djRate(k),corr:D.corr,play:D.play}});
@@ -978,12 +978,14 @@ function djSess(rec){try{if(navigator.audioSession&&'type' in navigator.audioSes
 // [VINYLE] choix automatique : la platine USB (ou la carte son) plutôt que le micro de l'iPad
 const DJMIC=/micro|built-in|intégr|ipad|iphone|headset|casque/i;
 async function djPick(){const L=await djDevices();const u=L.find(d=>/usb|codec|turntable|platine/i.test(d.label))||L.find(d=>d.label&&d.label!=='Entrée audio'&&!DJMIC.test(d.label)&&d.id!=='default'&&d.id!=='communications');return u?u.id:'';}
+// décodeurs timecode remis à zéro quand l'entrée change : sans cela, le morceau chargé saute au rebranchement
+function djTcReset(){DJ.d.forEach(D=>{if(D.node)D.node.port.postMessage({y:'tcreset'});});}
 function djNeed(){return DJ.d.some(E=>E.src===1||E.src===2);}
 // une platine passe en VINYLE ou THRU : l'entrée s'ouvre seule ; plus aucune n'en a besoin : elle se ferme (le son revient en « playback »)
 function djAuto(){if(djNeed()){if(!DJ.inp)return DJ.opening||djInput(DJ.dev||'auto');return Promise.resolve({ok:true,ch:DJ.ch,label:DJ.label||''});}
  if(DJ.stream)djInput(false);return Promise.resolve({ok:true,off:1});}
 function djInput(dev){const tok=DJ.inTok=(DJ.inTok||0)+1;const pr=djOpen(dev,tok);if(dev!==false&&dev!=null){DJ.opening=pr;pr.then(()=>{if(DJ.opening===pr)DJ.opening=null;});}return pr;}
-async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t.onended=null;t.stop();});DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;DJ.label='';
+async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t.onended=null;t.stop();});DJ.stream=null;}if(DJ.inp){try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;}DJ.ch=0;DJ.label='';djTcReset();
  if(dev===false||dev==null){DJ.dev='';djSess(0);emit({type:'dj'});return{ok:true,off:1};}
  await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
  if(!DJ.dcOn){DJ.dcOn=1;try{navigator.mediaDevices.addEventListener('devicechange',djPlug);}catch(e){}}
@@ -996,16 +998,21 @@ async function djOpen(dev,tok){if(DJ.stream){DJ.stream.getTracks().forEach(t=>{t
  if(auto){const id=await djPick();try{st=await get(id||'');}catch(e){err=e;if(id)try{st=await get('');}catch(e2){err=e2;}}
   // première ouverture : les noms des appareils n'apparaissent qu'après l'autorisation ; on refait le choix et on bascule sur la platine si besoin
   if(st&&!id){const id2=await djPick(),t0=st.getAudioTracks()[0],cur=t0&&t0.getSettings?t0.getSettings().deviceId:'';if(id2&&id2!==cur){try{const s2=await get(id2);st.getTracks().forEach(t=>t.stop());st=s2;}catch(e){}}}}
+ // automatique : jamais le micro de l'iPad (ou de l'ordinateur) : il ne porte pas de timecode, et il reprend le son des enceintes (larsen)
+ if(st&&auto){const lab=(st.getAudioTracks()[0]||{}).label||'';
+  if(DJMIC.test(lab)&&!/usb|codec|turntable|platine/i.test(lab)){const L=await djDevices(),o=L.find(d=>d.label&&d.label!=='Entrée audio'&&!DJMIC.test(d.label)&&d.id!=='default'&&d.id!=='communications');
+   if(o)try{const s2=await get(o.id);st.getTracks().forEach(t=>t.stop());st=s2;}catch(e){}
+   if(DJMIC.test((st.getAudioTracks()[0]||{}).label||'')){st.getTracks().forEach(t=>t.stop());st=null;err={name:'PLATINE USB NON TROUVÉE : SEUL LE MICRO RÉPOND'};}}}
  if(tok!==DJ.inTok){if(st)st.getTracks().forEach(t=>t.stop());return{ok:false,err:'remplacée'};}
  if(!st){if(!djNeed())djSess(0);return{ok:false,err:(err&&err.name)||String(err)};}
  DJ.stream=st;if(!auto&&dev)DJ.dev=dev;
  // branchement d'une platine USB : iOS change la session audio (enregistrement) et peut suspendre le moteur ; on le relance dès qu'il s'arrête
  if(!ctx._tbRes){ctx._tbRes=1;ctx.addEventListener('statechange',()=>{if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume().catch(()=>{});});}
  if(ctx.state!=='running')ctx.resume().catch(()=>{});
- DJ.inp=ctx.createMediaStreamSource(st);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
+ djTcReset();DJ.inp=ctx.createMediaStreamSource(st);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
  const tr=st.getAudioTracks()[0],se=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=se.channelCount||DJ.inp.channelCount||0;DJ.label=tr?tr.label:'';
  // platine débranchée : l'entrée se ferme ; elle se rouvrira seule quand un appareil revient (djPlug)
- if(tr)tr.onended=()=>{if(DJ.stream!==st)return;try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;DJ.stream=null;DJ.ch=0;DJ.label='';emit({type:'dj'});djPlug();};
+ if(tr)tr.onended=()=>{if(DJ.stream!==st)return;try{DJ.inp.disconnect();}catch(e){}DJ.inp=null;DJ.stream=null;DJ.ch=0;DJ.label='';djTcReset();emit({type:'dj'});djPlug();};
  emit({type:'dj'});return{ok:true,ch:DJ.ch,label:DJ.label};}
 // un appareil audio arrive ou part : si une platine attend l'entrée, on rouvre sur le meilleur appareil (sans rien refaire s'il est déjà pris)
 function djPlug(){clearTimeout(DJ.plT);DJ.plT=setTimeout(async()=>{if(!djNeed()||DJ.opening)return;const id=await djPick(),t=DJ.stream&&DJ.stream.getAudioTracks()[0];
