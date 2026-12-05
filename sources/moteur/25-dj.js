@@ -125,6 +125,14 @@ function djPad(k,i,on){const D=DJ.d[k];if(D.pm===6)return;if(D.pm>=3){djPadT(k,i
 function djPadMode(k,m){const D=DJ.d[k];if(D.roll)djPad(k,D.roll.i,false);D.pm=clamp(m|0,0,6);emit({type:'dj',k});}
 function djCueClear(k,i){const D=DJ.d[k];if(i==null)D.cues.fill(null);else D.cues[i]=null;emit({type:'dj',k});}
 function djLoopOff(k){const D=DJ.d[k];D.loop=null;D.roll=null;if(D.node)D.node.port.postMessage({y:'loop'});emit({type:'dj',k});}
+// BPM à la main : saisie (centièmes), TAP (moyenne des 8 derniers appuis, la grille est recalée sur l'instant), et flèches pour caler au toucher
+const DJTAP=[[],[]];
+function djSetBpm(k,b){const D=DJ.d[k];if(!D.n)return;b=Math.round(clamp(b,40,250)*100)/100;if(!D.bpm)D.b0=djNow(D);D.bpm=b;emit({type:'dj',k});}
+function djTap(k){const D=DJ.d[k];if(!D.n)return;const t=performance.now()/1000,L=DJTAP[k];if(L.length&&t-L[L.length-1]>2)L.length=0;L.push(t);if(L.length>8)L.shift();if(L.length<2)return;
+ const b=clamp(Math.round(60/((L[L.length-1]-L[0])/(L.length-1))*100)/100,40,250),now=djNow(D),bt=60/b;
+ D.b0=D.bpm?now-Math.round((now-D.b0)/bt)*bt:now;D.bpm=b;emit({type:'dj',k});}
+// flèches : ◀ = la platine retarde (s = +1), ▶ = elle avance (s = −1), de 5 ms par appui ; avec SYNC on décale la grille que la platine suit
+function djNudge(k,s){const D=DJ.d[k];if(!D.n)return;const d=s*.005;if(D.sync&&D.bpm)D.b0+=d;else if(D.node)D.node.port.postMessage({y:'shift',d:d*D.sr});emit({type:'dj',k});}
 // ---- SYNC dans les deux sens (toutes les 25 ms) ----
 // décale tout le transport de TAMBOUR de dt secondes (positif = plus tard) : séquenceur, arpèges, horloge des effets
 function djShiftTransport(dt){if(!playing||!dt)return;master.next+=dt;for(const r of trk)r.next+=dt;for(const A of ARPS)if(A.run)A.next+=dt;}
@@ -158,6 +166,9 @@ async function djInput(dev){if(DJ.stream){DJ.stream.getTracks().forEach(t=>t.sto
  await init();if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return{ok:false,err:'Entrée audio indisponible ici'};
  const c={audio:{channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false}};if(dev)c.audio.deviceId={exact:dev};
  try{DJ.stream=await navigator.mediaDevices.getUserMedia(c);}catch(e){return{ok:false,err:(e&&e.name)||String(e)};}
+ // branchement d'une platine USB : iOS change la session audio (enregistrement) et peut suspendre le moteur ; on le relance dès qu'il s'arrête
+ if(!ctx._tbRes){ctx._tbRes=1;ctx.addEventListener('statechange',()=>{if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume().catch(()=>{});});}
+ if(ctx.state!=='running')ctx.resume().catch(()=>{});
  DJ.inp=ctx.createMediaStreamSource(DJ.stream);for(let k=0;k<2;k++){if(!DJ.d[k].node)djNode(k);DJ.inp.connect(DJ.d[k].node);DJ.inp.connect(DJ.d[k].thru);}
  const tr=DJ.stream.getAudioTracks()[0],st=tr&&tr.getSettings?tr.getSettings():{};DJ.ch=st.channelCount||DJ.inp.channelCount||0;
  emit({type:'dj'});return{ok:true,ch:DJ.ch,label:tr?tr.label:''};}
