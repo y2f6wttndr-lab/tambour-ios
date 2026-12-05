@@ -273,13 +273,16 @@ const CTRL = (() => {
   api.onPos = (e) => { const h = hist[e.v]; h.push({ pos: e.pos, t: e.t }); if (h.length > 32) h.shift(); if (typeof AUTO !== 'undefined') AUTO.onPos(e); };
   function record(i, note, vel, fromPad) {
     if (!TB.ctx || !(ST.arm[i] || ST.rec || ST.recHold)) return;
+    // [ARPÈGE] arpège allumé : la touche tenue ne s'écrit pas, ce sont les notes de l'arpège qui s'écrivent (recordArp)
+    const arp = TB.KIND[i] !== 'drum' && TB.arp && TB.arp.get(i).on;
     if (!TB.playing) {
       if (!ST.rec) return;
       // ● armé : la note lance la lecture et s'écrit au premier pas
-      TB.play(); const T = TB.S.pat.t[i], st = T.s[0], kv = TB.S.kit.v[i], dur = 60 / TB.S.bpm / 4 * DIVS[T.div] / MULS[T.mul];
+      TB.play(); if (arp) return; const T = TB.S.pat.t[i], st = T.s[0], kv = TB.S.kit.v[i], dur = 60 / TB.S.bpm / 4 * DIVS[T.div] / MULS[T.mul];
       st.on = 1; st.acc = vel > 0.86 ? 1 : 0; if (note != null) st.nt = Math.max(-24, Math.min(24, kv.type === 'drum' ? note - 60 : note - kv.root - TB.transpose.get())); if (kv.type !== 'drum') st.gt = 1;
       emit('pattern', i); commitSoon(300); return { i, k: 0, t: TB.ctx.currentTime, dur, st };
     }
+    if (arp) return;
     const h = hist[i]; if (!h.length) return;
     const now = TB.ctx.currentTime; let best = h[0];
     for (const x of h) if (Math.abs(x.t - now) < Math.abs(best.t - now)) best = x;
@@ -299,7 +302,25 @@ const CTRL = (() => {
     for (const g of GTS) { const d = Math.abs(Math.log(Math.max(0.05, n) / g)); if (d < bd) { bd = d; best = g; } }
     r.st.gt = best; emit('pattern', r.i); commitSoon(300);
   }
-  api.record = record; api.recordEnd = recordEnd;
+  // [ARPÈGE] chaque note de l'arpège s'écrit sur le pas le plus proche de son heure, avec sa vélocité et sa durée (GATE).
+  // Un arpège plus rapide que la grille de la piste (1/32 sur des pas en 1/16) ne garde qu'une note par pas.
+  function recordArp(e) {
+    const i = e.v;
+    if (!TB.ctx || !TB.playing || !(ST.arm[i] || ST.rec || ST.recHold)) return;
+    const h = hist[i]; if (!h.length) return;
+    let best = h[0];
+    for (const x of h) if (Math.abs(x.t - e.t) < Math.abs(best.t - e.t)) best = x;
+    const T = TB.S.pat.t[i], kv = TB.S.kit.v[i], dur = 60 / TB.S.bpm / 4 * DIVS[T.div] / MULS[T.mul], len = Math.max(1, T.len);
+    const k = ((best.pos + Math.round((e.t - best.t) / dur)) % len + len) % len, st = T.s[k];
+    // les octaves de l'arpège peuvent dépasser ±24 demi-tons : la note est ramenée par octaves dans la plage des pas
+    let nt = e.n - kv.root - TB.transpose.get(); while (nt > 24) nt -= 12; while (nt < -24) nt += 12;
+    st.on = 1; st.acc = (e.vel || 0.8) > 0.86 ? 1 : 0; st.nt = nt;
+    const n = (e.g || dur) / dur; let g = 1, bd = 1e9;
+    for (const x of GTS) { const d = Math.abs(Math.log(Math.max(0.05, n) / x)); if (d < bd) { bd = d; g = x; } }
+    st.gt = g;
+    emit('pattern', i); commitSoon(300);
+  }
+  api.record = record; api.recordEnd = recordEnd; api.recordArp = recordArp;
 
   // ---- sauvegarde de l'interface (le motif et les sons sont sauvés par le moteur) ----
   const KEY = 'tambour5.interface.v1';
