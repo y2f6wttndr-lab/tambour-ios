@@ -91,7 +91,9 @@ function djSeek(k,sec){const D=DJ.d[k];if(!D.n)return;sec=clamp(sec,0,D.dur);D.p
 function djPlay(k,on){const D=DJ.d[k];if(!D.n)return;D.play=on==null?(D.play?0:1):(on?1:0);djSend(k,{play:D.play,rate:djRate(k)});emit({type:'dj',k});}
 // CUE : à l'arrêt, pose le point de cue ici ; en lecture (ou au vinyle), revient au point de cue (et s'arrête au moteur interne)
 function djCue(k){const D=DJ.d[k];if(!D.n)return;
- if(D.src===0&&!D.play){D.cue=djNow(D);}else{djSeek(k,D.cue);if(D.src===0)djPlay(k,0);}emit({type:'dj',k});}
+ // vinyle : le disque ne se déplace pas par logiciel, CUE pose le point à la position de l'aiguille
+ if(D.src===1){D.cue=djNow(D);}
+ else if(D.src===0&&!D.play){D.cue=djNow(D);}else{djSeek(k,D.cue);if(D.src===0)djPlay(k,0);}emit({type:'dj',k});}
 function djSrc(k,s){const D=DJ.d[k];s=clamp(s|0,0,3);if(s===3)DJ.d.forEach((E,j)=>{if(j!==k&&E.src===3)E.src=0;});D.src=s;if(D.src)D.play=0;if(s===3&&D.pm<3)D.pm=3;if(!D.node)djNode(k);djSend(k,{src:D.src===1?1:0,play:D.play});djXf();emit({type:'dj',k});}
 function djHam(on){DJ.ham=on==null?(DJ.ham?0:1):(on?1:0);djXf();emit({type:'dj'});}
 function djPitch(k,p){const D=DJ.d[k];D.pitch=clamp(p,-DJ.range,DJ.range);djSend(k,{rate:djRate(k)});}
