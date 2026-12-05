@@ -67,7 +67,7 @@ function buildGraph(c){const g=()=>c.createGain(),sum=g(),comp=mkDyn(c),mk=g(),m
  return{c,sum,comp,mk,tam,djb,tdry,tfx,djfxIn,djfx,md,vol,pfx,fxIn,mst,an,lim,bcomp,bmk,bcompF,bmkF,retD,retF,dl,lp,fb,ret,mo,mg,dl2,lp2,fb2,mg2,pR,ret2,rpre,conv,rret,irk:'',V,last:Array.from({length:NV},()=>({}))};}
 function use(g){G=g;ctx=g.c;SR=ctx.sampleRate;}
 const revLen=x=>.3+x*x*5.2;
-function makeIR(size,damp,c=ctx,sr=SR){const SR=sr,L=ECO&&typeof OfflineAudioContext!=='undefined'&&!(c instanceof OfflineAudioContext)?Math.min(1.6,revLen(size)):revLen(size),n=Math.ceil(L*SR),b=c.createBuffer(2,n,SR);
+function makeIR(size,damp,c=ctx,sr=SR){const SR=sr,L=(ECO||MOY)&&typeof OfflineAudioContext!=='undefined'&&!(c instanceof OfflineAudioContext)?Math.min(ECO?1.6:3,revLen(size)):revLen(size),n=Math.ceil(L*SR),b=c.createBuffer(2,n,SR);
  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let lp=0;for(let i=0;i<n;i++){const t=i/n,a=.08+.9*Math.pow(1-damp,.7)*(1-t*damp);lp+=Math.max(.02,a)*((R()*2-1)-lp);d[i]=lp*Math.pow(1-t,2.2+size*.6)*(i<SR*.004?i/(SR*.004):1);}}
  return b;}
 // [stabilité] fabriquer la réverb (des centaines de milliers d'échantillons) bloque l'écran : pendant un geste, on attend qu'il s'arrête
@@ -100,8 +100,12 @@ function latPref(){try{const v=localStorage.getItem(LATK);return v in LATH?v:LAT
 function setLatPref(v){try{localStorage.setItem(LATK,v);}catch(e){}}
 // [ÉCO] mode léger pour les iPad qui crépitent (iPad mini, Air 2) : moteur à 24 kHz, grand tampon, drive sans suréchantillonnage,
 // réverbe de 1,6 s au plus, 4 voix par synthé au plus. Lu au démarrage du son (il faut relancer). Les rendus WAV restent en qualité pleine.
-const ECOK='tambour5.eco';let ECO=false;try{ECO=localStorage.getItem(ECOK)==='1';}catch(e){}
-function setEco(b){try{localStorage.setItem(ECOK,b?'1':'0');}catch(e){}}
+// [QUALITÉ] trois niveaux, du plus léger au plus lourd : 0 BASSE (= ÉCO), 1 MOYENNE, 2 HAUTE. Lu au démarrage du son (il faut relancer).
+const ECOK='tambour5.eco',QK='tambour5.qualite',QN=['basse','moyenne','haute'];
+function qualPref(){try{const v=localStorage.getItem(QK);const i=QN.indexOf(v);if(i>=0)return i;if(localStorage.getItem(ECOK)==='1')return 0;}catch(e){}return 2;}
+let QUAL=qualPref();let ECO=QUAL===0,MOY=QUAL===1;
+function setQual(q){q=Math.max(0,Math.min(2,q|0));try{localStorage.setItem(QK,QN[q]);}catch(e){}}// s'applique au prochain démarrage du son
+function setEco(b){setQual(b?0:2);}
 // charge : la part du temps disponible que le rendu audio utilise (renderCapacity quand le navigateur la donne),
 // sinon le retard du fil principal (interface + séquenceur), qui précède le plus souvent les craquements.
 const LOAD={v:0,src:'',lag:0};
@@ -112,7 +116,7 @@ async function init(){if(LIVE)return TB;const AC=window.AudioContext||window.web
  loadRC(c);await loadWorklet(c);LIVE=buildGraph(c);use(LIVE);lfoSt.t=ctx.currentTime;syncKinds();for(let i=0;i<NV;i++)if(KIND[i]!='drum'&&!playerOf(i))mkNode(i);applyParams();actApply();
  for(const id in MODS)if(MODS[id].player&&MODS[id].player.init)try{MODS[id].player.init(API);}catch(e){console.warn(e);}
  if(ctx.state!='running')await ctx.resume().catch(()=>{});return TB;}
-function mkNode(i,events){const kv=S.kit.v[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[],eco:ECO&&!O}});
+function mkNode(i,events){const kv=S.kit.v[i];const n=new AudioWorkletNode(ctx,'tb-synth',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{kind:kv.type,params:clone(kv.p),events:events||[],eco:ECO&&!O,maxPoly:MOY&&!O?8:0}});
  n.connect(G.V[i].inp);n._kind=kv.type;if(!O){nodes[i]=n;if(!actOK(i))n.port.postMessage({y:'sleep',v:1});}return n;}
 // [modules] un module « player » (échantillons) reçoit les messages des notes au lieu du worklet, aussi pendant un rendu hors ligne
 function post(i,m){const pl=playerOf(i);if(pl){if(ctx)pl.msg(i,O&&m.t==null?Object.assign({},m,{t:0}):m,API);return;}if(O){if(m.t==null)m=Object.assign({},m,{t:0});O.ev[i].push(m);return;}const n=nodes[i];if(n)n.port.postMessage(m);}
