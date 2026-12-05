@@ -22,7 +22,7 @@ function djNode(k){const D=DJ.d[k];if(D.node)return D.node;if(!ctx||!LIVE)return
  nd.port.onmessage=e=>{const m=e.data;if(m.y==='st'){D.pos=m.pos;D.sp=m.sp;D.tc=m.tc;D.hz=m.hz;D.lev=m.lev;D.ref=m.ref;D.q=m.q|0;D.t=m.t;}
   else if(m.y==='end'){D.play=0;emit({type:'dj',k,end:1});}};
  D.node=nd;D.vg=vg;D.xg=xg;vg.gain.value=D.vl;
- nd.port.postMessage({y:'set',o:{f0:DJ.f0,dir:DJ.dir,src:D.src===1?1:0,rate:djRate(k),corr:D.corr,play:D.play}});
+ nd.port.postMessage({y:'set',o:{f0:DJ.f0,dir:DJ.dir,src:D.src===1?1:0,rate:djRate(k),corr:D.corr,play:D.play,ist:DJ.inst==null?1:DJ.inst}});
  if(DJ.inp){DJ.inp.connect(nd);DJ.inp.connect(th);}djXf();
  if(!DJ.timer)DJ.timer=setInterval(djTick,25);
  return nd;}
@@ -111,9 +111,10 @@ function djPadT(k,i,on){const D=DJ.d[k];if(i<0||i>15)return;
  emit({type:'dj',k});}
 function djPad(k,i,on){const D=DJ.d[k];if(D.pm===6)return;if(D.pm>=3){djPadT(k,i,on);return;}if(!D.n||i<0||i>7)return;const now=djNow(D),bt=djBeat(D);
  if(D.pm===0){if(on===false)return;if(D.cues[i]==null)D.cues[i]=now;
-  else{// [LANCEMENT] en lecture, le saut part au prochain temps / mesure de la grille du morceau (LIBRE = tout de suite)
-   const m=S.launch==null?2:S.launch|0,q=[0,1,4,8,16,4][m]*bt,v=D.src===1?Math.abs(D.ss):D.play?djRate(k):0,go=()=>{djSeek(k,D.cues[i]);if(D.src===0&&!D.play)djPlay(k,1);emit({type:'dj',k});};
-   if(!q||!v||!D.bpm)go();else{const b=D.b0+Math.ceil((now-D.b0)/q-1e-6)*q;setTimeout(go,Math.max(0,(b-now)/v*1000-8));}}}
+  // hot cue : saut immédiat, au doigt (le LANCEMENT ne règle que les patterns de TAMBOUR). Avec SYNC, le saut garde la place
+  // dans le temps (au plus un demi-temps autour du point) : la platine reste calée sur TAMBOUR.
+  else{let t=D.cues[i];if(D.sync&&D.bpm&&bt>0)t+=djWrap(djWrap((now-D.b0)/bt)-djWrap((t-D.b0)/bt))*bt;
+   djSeek(k,t);if(D.src===0&&!D.play)djPlay(k,1);emit({type:'dj',k});}}
  else if(D.pm===1){if(on===false)return;
   if(D.loop&&D.loop.i===i){D.loop=null;D.node.port.postMessage({y:'loop'});}
   else{const L=DJ_LOOPS[i]*bt,q=Math.min(L,bt),a=Math.max(0,D.b0+Math.floor((now-D.b0)/q+1e-6)*q);D.loop={i,a,b:a+L};D.node.port.postMessage({y:'loop',a:a*D.sr,b:(a+L)*D.sr});}}
@@ -171,7 +172,10 @@ function djInfo(k){const D=DJ.d[k];if(!D.n)return null;const now=ctx?ctx.current
 async function djDevices(){try{const L=await navigator.mediaDevices.enumerateDevices();return L.filter(d=>d.kind==='audioinput').map(d=>({id:d.deviceId,label:d.label||'Entrée audio'}));}catch(e){return[];}}
 // [VINYLE] iOS : la page tourne en session « playback » (son gardé en mode silencieux), qui interdit l'enregistrement.
 // Le temps que l'entrée sert, on passe en « play-and-record », puis on revient en « playback ».
-function djSess(rec){try{if(navigator.audioSession&&'type' in navigator.audioSession)navigator.audioSession.type=rec?'play-and-record':'playback';}catch(e){}}
+// app iPad : un appareil USB branché (platine) prend aussi la sortie ; en « play-and-record », le module natif peut la ramener sur le haut-parleur
+function djSessType(rec){return rec||DJ.usbOut?'play-and-record':'playback';}
+function djSess(rec){try{if(navigator.audioSession&&'type' in navigator.audioSession)navigator.audioSession.type=djSessType(rec);}catch(e){}}
+function djUsbOut(on){on=on?1:0;if(DJ.usbOut===on)return;DJ.usbOut=on;djSess(!!(DJ.natOn||DJ.stream||DJ.opening));}
 // [VINYLE] choix automatique : la platine USB (ou la carte son) plutôt que le micro de l'iPad
 const DJMIC=/micro|built-in|intégr|ipad|iphone|headset|casque/i;
 async function djPick(){const L=await djDevices();const u=L.find(d=>/usb|codec|turntable|platine/i.test(d.label))||L.find(d=>d.label&&d.label!=='Entrée audio'&&!DJMIC.test(d.label)&&d.id!=='default'&&d.id!=='communications');return u?u.id:'';}
@@ -179,6 +183,8 @@ async function djPick(){const L=await djDevices();const u=L.find(d=>/usb|codec|t
 function djTcReset(){DJ.d.forEach(D=>{if(D.node)D.node.port.postMessage({y:'tcreset'});});}
 // [VINYLE] app iPad : le module natif lit la platine USB lui-même (getUserMedia de WebKit : traitement de la voix, mono, micro gardé).
 // Fournisseur : {start({f0,dir}) → Promise<{ok,label,ch,err,fallback}>, stop(), set({f0,dir})} ; la vitesse arrive par djExt (~100 Hz).
+// démarrage instantané du vinyle (voir istep, tb-deck) : allumé par défaut
+function djInstant(on){DJ.inst=on?1:0;for(let k=0;k<2;k++)djSend(k,{ist:DJ.inst});emit({type:'dj'});}
 function djNative(pv){DJ.nat=pv||null;}
 function djExtSend(m){DJ.d.forEach(D=>{if(D.node)D.node.port.postMessage(m);});}
 function djExt(e){if(!DJ.natOn||!e)return;const m={y:'ext',on:1,v:+e.v||0,q:e.q|0,hz:+e.hz||0,lev:+e.lev||0};DJ.d.forEach(D=>{if(D.node&&D.src===1)D.node.port.postMessage(m);});}

@@ -794,7 +794,7 @@ registerProcessor('tb-mst',TBMst);
 // corr multiplie la vitesse (SYNC : la platine suit le tempo de TAMBOUR, même au vinyle) ; shift recale la position (phase).
 class TBDeck extends AudioWorkletProcessor{
  constructor(){super();this.L=null;this.R=null;this.n=0;this.sr=SR;this.pos=0;this.mot=0;this.rate=1;this.play=0;this.src=0;this.corr=1;this.lp=null;this.vol=1;
-  this.f0=1000;this.dir=1;this.k=0;this.end=0;this.tcReset();
+  this.f0=1000;this.dir=1;this.k=0;this.end=0;this.ist=1;this.lr=1;this.tcReset();
   this.port.onmessage=(e)=>{const m=e.data;
    if(m.y==='load'){this.L=m.L;this.R=m.R||m.L;this.n=this.L.length;this.sr=m.sr;this.pos=0;this.lp=null;this.end=0;}
    else if(m.y==='set')Object.assign(this,m.o);
@@ -806,13 +806,24 @@ class TBDeck extends AudioWorkletProcessor{
    else if(m.y==='ext'){this.ext=m.on?1:0;if(m.on){this.xv=+m.v||0;this.xhz=+m.hz||0;this.xlev=+m.lev||0;this.xq=m.q|0;this.xt=currentTime;}else this.tc=0;}};}
  // décodeur remis à zéro (entrée branchée, débranchée ou changée) ; ~40 ms sans décoder, le temps que le signal se pose
  tcReset(){this.ph=0;this.tc=0;this.hz=0;this.hl=0;this.hr=0;this.el=1e-6;this.er=1e-6;this.xc=0;this.qs=.5;this.ref=1e-6;this.lev=0;this.q=0;
-  this.ix=0;this.zs=0;this.zt=0;this.zp=0;this.arm=0;this.mv=0;this.hold=2048;this.ext=0;this.xv=0;this.xt=0;}
+  this.ix=0;this.zs=0;this.zt=0;this.zp=0;this.arm=0;this.mv=0;this.hold=2048;this.ext=0;this.xv=0;this.xt=0;
+  this.bo=0;this.obs=0;this.bm=0;this.bc=0;this.still=SR;}
+ // [VINYLE] démarrage instantané (ist) : un plateau à courroie met jusqu'à une seconde à prendre sa vitesse. Le disque part de l'arrêt
+ // (arrêté depuis 150 ms) : on observe 15 ms ; s'il accélère comme un moteur (moins de 6 fois sa vitesse par seconde), le morceau part
+ // tout de suite à la vitesse de jeu habituelle (lr), puis suit le disque dès qu'il l'a rattrapée. Une main va bien plus vite qu'un moteur,
+ // recule ou relâche : elle garde le disque, le scratch n'est pas touché.
+ istep(m){
+  if(this.bo){this.bc++;if(m<.02||m>=.97*this.lr||m>1.12*this.lr||m<this.bm-.04||m>.15+6*this.lr*this.bc/SR||this.bc>SR*2)this.bo=0;else{if(m>this.bm)this.bm=m;return this.lr;}}
+  if(this.obs){if(m<=0){this.obs=0;return m;}if(--this.obs===0&&m>.02&&m<.15*this.lr){this.bo=1;this.bm=m;this.bc=Math.round(SR*.015);return this.lr;}return m;}
+  const a=Math.abs(m);if(a<.03){this.still++;return m;}
+  if(this.ist&&this.still>SR*.15&&m>0)this.obs=Math.round(SR*.015);
+  this.still=0;if(a>.85&&a<1.2)this.lr+=2e-5*(a-this.lr);return m;}
  process(ins,outs){const O=outs[0],oL=O[0],oR=O[1]||O[0],I=ins[0],N=oL.length,L=this.L,R=this.R,n=this.n;
   const iL=I&&I[0],iR=I&&(I[1]||I[0]),vext=this.src===1&&!!this.ext,vin=this.src===1&&!vext&&!!iL,kx=1-Math.exp(-1/(SR*.012)),xg=currentTime-this.xt<.08?this.xv:0;
   const ka=1-Math.exp(-1/(SR*(this.play?.12:.22))),kt=1-Math.exp(-1/(SR*.003)),kh=1-Math.exp(-2*Math.PI*40/SR),ke=1-Math.exp(-1/(SR*.01)),kr=1-Math.exp(-1/(SR*4)),rs=this.sr/SR,w=2*Math.PI*this.f0/SR;
   for(let j=0;j<N;j++){let sp;
    // vitesse externe lissée sur ~12 ms (les valeurs arrivent toutes les 10 ms) ; plus rien depuis 80 ms : arrêt
-   if(vext){this.tc+=kx*(xg-this.tc);this.hz=this.xhz;this.lev=this.xlev;this.q=this.xq;sp=this.tc*this.corr;}
+   if(vext){this.tc+=kx*(xg-this.tc);this.hz=this.xhz;this.lev=this.xlev;this.q=this.xq;sp=this.istep(this.tc)*this.corr;}
    else if(vin){// timecode : passe-haut, niveau de chaque canal, phase, vitesse instantanée lissée ; en dessous du seuil (aiguille levée, platine arrêtée) : vitesse 0
     let l=iL[j],r=iR[j];this.hl+=kh*(l-this.hl);this.hr+=kh*(r-this.hr);l-=this.hl;r-=this.hr;
     this.el+=ke*(l*l-this.el);this.er+=ke*(r*r-this.er);this.xc+=ke*(l*r-this.xc);const e=this.el+this.er;this.ref=Math.max(e,this.ref+(e-this.ref)*kr);
@@ -827,7 +838,7 @@ class TBDeck extends AudioWorkletProcessor{
     if(this.ix-this.zt>SR/(.05*this.f0)){this.mv=0;this.zp=0;}this.zs=x;
     if(this.hold>0)this.hold--;
     const on=!this.hold&&e>this.ref*3e-4&&e>2e-6,v=st?d/w*this.dir:this.mv,f=st?d*SR/(2*Math.PI):this.mv*this.f0;
-    this.tc+=kt*((on?v:0)-this.tc);this.hz+=ke*((on?f:0)-this.hz);this.lev=e;this.q=on?(st?2:this.mv?1:0):0;sp=this.tc*this.corr;}
+    this.tc+=kt*((on?v:0)-this.tc);this.hz+=ke*((on?f:0)-this.hz);this.lev=e;this.q=on?(st?2:this.mv?1:0):0;sp=this.istep(this.tc)*this.corr;}
    // VINYLE sans entrée (débranchée) : la platine est à l'arrêt, sans glisser
    else if(this.src===1){this.mot=0;this.tc=0;sp=0;}
    else{this.mot+=ka*((this.play?this.rate:0)-this.mot);sp=this.mot*this.corr;}

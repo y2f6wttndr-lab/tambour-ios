@@ -25,12 +25,15 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "audioRoute", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "tcStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "tcStop", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "tcSet", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "tcSet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "usbState", returnType: CAPPluginReturnPromise)
     ]
 
     private var link: ABLLinkRef?
     private var quantum: Double = 4
     private var routePending = false
+    // iOS a refusé « haut-parleur + entrée platine » (il a pris le micro) : la sortie reste sur la platine, jusqu'au prochain branchement
+    private var spkFail = false
     // [VINYLE] lecture native du timecode
     private var tcEngine: AVAudioEngine?
     private var tcTimer: DispatchSourceTimer?
@@ -57,7 +60,11 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc private func audioRouteChanged(_ n: Notification) {
         let raw = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
         let reason = AVAudioSession.RouteChangeReason(rawValue: raw) ?? .unknown
-        if reason == .newDeviceAvailable || reason == .categoryChange { scheduleRoute() }
+        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { spkFail = false }
+        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .categoryChange {
+            DispatchQueue.main.async { self.notifyListeners("usb", data: ["on": self.usbPresent()]) }
+            scheduleRoute()
+        }
     }
 
     // regroupé et appliqué un peu après : WebKit règle d'abord sa propre session (ouverture de l'entrée), on passe derrière lui
@@ -69,16 +76,49 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    // platine USB, la page écoute l'entrée (« play-and-record ») : l'entrée reste sur la platine (vinyle timecode).
-    // Ne jamais forcer le haut-parleur ici : iOS ferait passer l'entrée sur le micro de l'iPad (erreur de la version précédente).
-    // iOS ne sépare pas l'entrée et la sortie d'un même appareil USB : la sortie suit la platine (un casque ou une enceinte Bluetooth / AirPlay
-    // branchés après la platine peuvent la reprendre : à essayer).
+    private func usbPresent() -> Bool {
+        let av = AVAudioSession.sharedInstance()
+        return av.currentRoute.outputs.contains { $0.portType == .usbAudio } || av.currentRoute.inputs.contains { $0.portType == .usbAudio }
+            || (av.availableInputs?.contains { $0.portType == .usbAudio } ?? false)
+    }
+
+    // platine USB branchée : iOS envoie aussi le son vers elle (elle a une sortie), d'où le son coupé. En « play-and-record »
+    // (la page y passe dès qu'un appareil USB est là), on ramène la sortie sur le haut-parleur :
+    //  • platine non lue : rien à perdre, le haut-parleur est forcé ;
+    //  • platine lue (vinyle) : forcer le haut-parleur peut faire passer l'entrée sur le micro de l'iPad. On force, on redemande
+    //    la platine en entrée, puis on vérifie 0,5 s plus tard ; si iOS a pris le micro, on annule : la sortie reste sur la platine.
     private func applyRoute() {
         let av = AVAudioSession.sharedInstance()
-        guard av.category == .playAndRecord,
-              let usb = av.availableInputs?.first(where: { $0.portType == .usbAudio }) else { return }
-        try? av.overrideOutputAudioPort(.none)
-        if av.preferredInput?.uid != usb.uid { try? av.setPreferredInput(usb) }
+        guard av.category == .playAndRecord else { return }
+        let usbIn = av.availableInputs?.first(where: { $0.portType == .usbAudio })
+        let usbOut = av.currentRoute.outputs.contains { $0.portType == .usbAudio }
+        if tcWanted {
+            if let p = usbIn, av.preferredInput?.uid != p.uid { try? av.setPreferredInput(p) }
+            if spkFail { try? av.overrideOutputAudioPort(.none); return }
+            if usbOut {
+                try? av.overrideOutputAudioPort(.speaker)
+                if let p = usbIn { try? av.setPreferredInput(p) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.checkRoute() }
+            }
+        } else if usbOut {
+            try? av.overrideOutputAudioPort(.speaker)
+        } else if !usbPresent() {
+            try? av.overrideOutputAudioPort(.none)
+        }
+    }
+
+    private func checkRoute() {
+        let av = AVAudioSession.sharedInstance()
+        guard tcWanted, !spkFail else { return }
+        if !av.currentRoute.inputs.contains(where: { $0.portType == .usbAudio }) {
+            spkFail = true
+            try? av.overrideOutputAudioPort(.none)
+            if let p = av.availableInputs?.first(where: { $0.portType == .usbAudio }) { try? av.setPreferredInput(p) }
+        }
+    }
+
+    @objc func usbState(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["on": self.usbPresent(), "speakerRefused": self.spkFail]) }
     }
 
     // route audio du moment, pour la fenêtre ENTRÉE (diagnostic platine USB)
@@ -91,7 +131,8 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
             "category": av.category.rawValue,
             "inputs": ports(av.currentRoute.inputs),
             "outputs": ports(av.currentRoute.outputs),
-            "available": ports(av.availableInputs ?? [])
+            "available": ports(av.availableInputs ?? []),
+            "speakerRefused": spkFail
         ])
     }
 
@@ -251,6 +292,7 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         eng.connect(input, to: sink, format: fmt)
         try eng.start()
         tcEngine = eng
+        scheduleRoute()   // sortie ramenée sur le haut-parleur si iOS le permet (voir applyRoute)
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
         t.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10))
         t.setEventHandler { [weak self] in

@@ -388,7 +388,7 @@ const UI = (() => {
     const ov = document.getElementById('start');
     ov.querySelector('.st2').textContent = 'DÉMARRAGE DU MOTEUR…';
     try {
-      if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch (e) { /* rien */ }
+      if (navigator.audioSession) try { navigator.audioSession.type = TB.dj && TB.dj.sessionType ? TB.dj.sessionType() : 'playback'; } catch (e) { /* rien */ }
       await TB.init();
       if (TB.ctx.state !== 'running') await TB.ctx.resume().catch(() => {});
     } catch (e) { ov.querySelector('.st2').textContent = 'ERREUR AUDIO : ' + e.message; return; }

@@ -19,6 +19,9 @@ const DJUI = (() => {
     const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
     if (!NP || !NP.tcStart || !NP.addListener || !TB.dj.useNative) return;
     try { NP.addListener('tc', (e) => TB.dj.ext(e)); NP.addListener('tcerr', (e) => TB.dj.extErr(e)); } catch (e) { return; }
+    // platine branchée : la page passe en « play-and-record » pour que le module natif ramène le son sur le haut-parleur
+    if (NP.usbState) { try { NP.addListener('usb', (e) => TB.dj.setUsbOut(!!(e && e.on))); } catch (e) { /* rien */ }
+      NP.usbState().then((r) => TB.dj.setUsbOut(!!(r && r.on)), () => {}); }
     // ancienne app sans cette fonction : on retombe sur l'entrée de la page (fallback)
     const old = (e) => e && (e.code === 'UNIMPLEMENTED' || /not implemented|unimplemented|n.est pas implément/i.test(e.message || ''));
     TB.dj.useNative({
@@ -230,7 +233,7 @@ const DJUI = (() => {
       const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
       let rT = 0;
       const route = async () => { if (!NP || !NP.audioRoute) return; try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name).join(', ') : '—').toUpperCase();
-        routeEl.textContent = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs); } catch (e) { /* module natif absent */ } };
+        routeEl.textContent = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs) + (r.speakerRefused ? ' · iOS REFUSE LE HAUT-PARLEUR AVEC CETTE PLATINE : ÉCOUTE PAR UNE CARTE SON' : ''); } catch (e) { /* module natif absent */ } };
       const draw = async () => {
         body.textContent = '';
         const devs = await TB.dj.devices();
@@ -244,6 +247,8 @@ const DJUI = (() => {
             pbtn('CALIBRER (VINYLE À 33 TOURS, PITCH À 0, 2 S)', () => { if (!TB.dj.inputOn) { toast('BRANCHEZ D’ABORD L’ENTRÉE'); return; } TB.dj.calibrate(0); toast('CALIBRAGE… LAISSEZ TOURNER LE VINYLE'); setTimeout(() => { prefs.f0 = TB.dj.f0; prefs.dir = TB.dj.dir; savePrefs(); draw(); }, 1800); }),
             pbtn('SERATO 1 KHZ', () => { TB.dj.carrier(1000); prefs.f0 = 1000; savePrefs(); draw(); }), pbtn('TRAKTOR 2 KHZ', () => { TB.dj.carrier(2000); prefs.f0 = 2000; savePrefs(); draw(); }),
             pbtn('INVERSER LE SENS', () => { TB.dj.carrier(0, -TB.dj.dir); prefs.dir = TB.dj.dir; savePrefs(); draw(); })),
+          h('div', { class: 'pop-row' }, h('span', { class: 'pop-s' }, 'DÉMARRAGE INSTANTANÉ'),
+            seg(['OUI', 'NON'], TB.dj.instant ? 0 : 1, (v) => { TB.dj.setInstant(v === 0); prefs.inst = v === 0 ? 1 : 0; savePrefs(); })),
           h('div', { class: 'pop-s' }, 'PASSEZ LA PLATINE A OU B EN « VINYLE » : L’ENTRÉE S’OUVRE SEULE SUR LA PLATINE USB. ELLE DOIT ARRIVER EN STÉRÉO, SANS TRAITEMENT.'));
       };
       draw();
@@ -293,6 +298,7 @@ const DJUI = (() => {
   function build() {
     if (prefs.f0 || prefs.dir) TB.dj.carrier(prefs.f0 || 0, prefs.dir || 0);
     if (prefs.curve != null) TB.dj.setCurve(prefs.curve);
+    if (prefs.inst != null) TB.dj.setInstant(!!prefs.inst);
     const wv = waves(), A = deck(0), B = deck(1);
     const fp = fxPanel(); fp.el.style.display = 'none'; let fxView = false;
     const wbox = h('div', { class: 'kb-scr dj-wbox' }, wv.el, fp.el, h('div', { class: 'rglass' }));
