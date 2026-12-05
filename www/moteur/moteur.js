@@ -817,7 +817,7 @@ const DJ={d:[djNew(),djNew()],xf:.5,curve:1,ham:0,kbT:5,range:.08,follow:-1,inp:
 const djBeat=D=>D.bpm>0?60/D.bpm:.5;                    // durée d'un temps, en secondes du morceau
 const djNow=D=>D.n?clamp(D.pos/D.sr+(ctx?ctx.currentTime-D.t:0)*D.sp*(D.t?1:0),0,D.dur):0;   // position estimée maintenant (s)
 function djSend(k,o){const D=DJ.d[k];if(D.node)D.node.port.postMessage({y:'set',o});}
-function djRate(k){const D=DJ.d[k];return D.sync&&D.bpm?S.bpm/D.bpm:1+D.pitch;}
+function djRate(k){const D=DJ.d[k];return(D.sync&&D.bpm?S.bpm/D.bpm:1+D.pitch)*(1+(D.bend||0));}
 function djNode(k){const D=DJ.d[k];if(D.node)return D.node;if(!ctx||!LIVE)return null;const c=LIVE.c;
  const nd=new AudioWorkletNode(c,'tb-deck',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:'explicit',channelInterpretation:'discrete'});
  const vg=c.createGain(),xg=c.createGain(),th=c.createGain();th.gain.value=0;nd.connect(vg);th.connect(vg);vg.connect(xg);const dry=c.createGain(),fxs=c.createGain();fxs.gain.value=0;xg.connect(dry);dry.connect(LIVE.djb||LIVE.sum);xg.connect(fxs);if(LIVE.djfxIn)fxs.connect(LIVE.djfxIn);D.thru=th;D.dry=dry;D.fxs=fxs;
@@ -934,6 +934,13 @@ function djTap(k){const D=DJ.d[k];if(!D.n)return;const t=performance.now()/1000,
  const b=clamp(Math.round(60/((L[L.length-1]-L[0])/(L.length-1))*100)/100,40,250),now=djNow(D),bt=60/b;
  D.b0=D.bpm?now-Math.round((now-D.b0)/bt)*bt:now;D.bpm=b;emit({type:'dj',k});}
 // flèches : ◀ = la platine retarde (s = +1), ▶ = elle avance (s = −1), de 5 ms par appui ; avec SYNC on décale la grille que la platine suit
+// flèches ◀ ▶ : retenir ou pousser le disque, comme la main sur le plateau. Tant qu'on appuie, la platine ralentit ou accélère
+// (2 % tout de suite, jusqu'à 8 % en gardant appuyé) ; au relâché, elle reprend sa vitesse. Pour caler à l'oreille, sans SYNC.
+// Avec SYNC : le calage obtenu devient la nouvelle référence (le SYNC ne ramène pas la platine en arrière).
+function djBend(k,s){const D=DJ.d[k];if(!D)return;s=s<0?-1:s>0?1:0;if(s===(D.bendS||0))return;
+ if(s){D.bendT=ctx?ctx.currentTime:0;D.bend=s*.02;}
+ else{if(D.sync&&D.bpm&&playing&&ctx){const g0=master.next-master.tick*base16(),phT=(ctx.currentTime-g0)/(4*base16()),phD=(djNow(D)-D.b0)/djBeat(D);D.b0+=djWrap(phD-phT)*djBeat(D);}D.bend=0;}
+ D.bendS=s;if(D.node){D.rate=djRate(k);djSend(k,{rate:D.rate});}emit({type:'dj',k});}
 function djNudge(k,s){const D=DJ.d[k];if(!D.n)return;const d=s*.005;if(D.sync&&D.bpm)D.b0+=d;else if(D.node)D.node.port.postMessage({y:'shift',d:d*D.sr});emit({type:'dj',k});}
 // ---- SYNC dans les deux sens (toutes les 25 ms) ----
 // décale tout le transport de TAMBOUR de dt secondes (positif = plus tard) : séquenceur, arpèges, horloge des effets
@@ -947,14 +954,15 @@ function djTick(){if(!ctx)return;const now=ctx.currentTime;let shifted=false;
  const g0=master.next-master.tick*base16(),tb=4*base16(),phT=(now-g0)/tb;
  for(let k=0;k<2;k++){const D=DJ.d[k];if(!D.node||!D.n)continue;
   // vitesse « à la main » (sans la correction du SYNC), lissée ~0,3 s ; stable = pas de scratch en cours
+  if(D.bendS){const b=D.bendS*Math.min(.08,.02+(now-D.bendT)*.06);if(Math.abs(b-D.bend)>.001){D.bend=b;D.rate=djRate(k);djSend(k,{rate:D.rate});}}
   const raw=D.src===1?D.tc:D.sp/(D.corr||1);D.ss+=(raw-D.ss)*.08;const stable=Math.abs(raw-D.ss)<.02+.02*Math.abs(D.ss)&&Math.abs(D.ss)>.4;
   const phD=(djNow(D)-D.b0)/djBeat(D);
   if(D.sync&&D.bpm){const tgt=S.bpm/D.bpm;
    if(D.src===0){const r=djRate(k);if(Math.abs(r-D.rate)>1e-6){D.rate=r;djSend(k,{rate:r});}}
    else if(stable&&D.ss>.6&&D.ss<1.6){const want=tgt/D.ss;D.corr+=(want-D.corr)*.25;djSend(k,{corr:D.corr});}
    // temps : la platine glisse doucement vers les temps de TAMBOUR (au plus 6 ms par pas)
-   if(playing&&stable&&D.sp>.5&&!D.loop){const d=djWrap(phD-phT);if(Math.abs(d)>.004){const dt=-clamp(d*djBeat(D)*.3,-.006,.006);D.node.port.postMessage({y:'shift',d:dt*D.sr});}}}
-  if(DJ.follow===k&&D.bpm&&stable&&D.ss>.4){const T=clamp(D.bpm*D.ss,20,420);
+   if(playing&&stable&&D.sp>.5&&!D.loop&&!D.bendS){const d=djWrap(phD-phT);if(Math.abs(d)>.004){const dt=-clamp(d*djBeat(D)*.3,-.006,.006);D.node.port.postMessage({y:'shift',d:dt*D.sr});}}}
+  if(DJ.follow===k&&D.bpm&&stable&&D.ss>.4&&!D.bendS){const T=clamp(D.bpm*D.ss,20,420);
    if(Math.abs(T-S.bpm)>.02&&now-DJ.lastBpm>.2){DJ.lastBpm=now;setBpm(S.bpm+(T-S.bpm)*(Math.abs(T-S.bpm)>3?1:.5));}
    if(playing&&!D.loop){const d=djWrap(phT-phD);if(Math.abs(d)>.004){djShiftTransport(clamp(d*tb*.3,-.006,.006));shifted=true;}}}}
  if(shifted)postClk();}
@@ -1117,7 +1125,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  preset:{animal:(i,n)=>act(()=>presetAnimal(i,n)),voix:(i,n)=>act(()=>presetVoix(i,n)),module:(i,n)=>act(()=>presetModule(i,n)),list:presets},
  arp:{MODES:ARP_MODES,RATES:ARP_RATES.map(r=>r.n),get:i=>clone(arpCfg(i)),set:(i,o)=>act(()=>arpSet(i,o)),held:i=>ARPS[i].held.slice(),running:i=>!!ARPS[i].run},
  ambiance:{list:AMB.map(a=>({id:a.id,n:a.n,bpm:a.bpm})),apply:id=>act(()=>ambiance(id))},
- dj:{fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,FX:{get slot(){return DJFX.slot},get on(){return DJFX.on},get x(){return DJFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:djfxSet,place:djfxPlace,kill:djfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
+ dj:{fx:djFx,setBpm:djSetBpm,tap:djTap,nudge:djNudge,bend:djBend,FX:{get slot(){return DJFX.slot},get on(){return DJFX.on},get x(){return DJFX.x},get hold(){return DJFX.hold},setHold:b=>{DJFX.hold=b?1:0;emit({type:'djfx'});},set:djfxSet,place:djfxPlace,kill:djfxKill},LAUNCH:LAUNCH_N,get launch(){return S.launch==null?2:S.launch},setLaunch:m=>{S.launch=clamp(m|0,0,5);save();emit({type:'dj'});},get hamster(){return DJ.ham},ham:djHam,get kbTrack(){return DJ.kbT},setKbTrack:i=>{DJ.kbT=clamp(i|0,0,7);},LOOPS:DJ_LOOPS,ROLLS:DJ_ROLLS,BPS:DJ_BPS,deck:k=>DJ.d[k],info:djInfo,load:djLoad,play:djPlay,cue:djCue,seek:djSeek,src:djSrc,pitch:djPitch,sync:djSync,follow:djFollow,
   pad:djPad,padMode:djPadMode,cueClear:djCueClear,loopOff:djLoopOff,vol:(k,v)=>{DJ.d[k].vl=clamp(v);djXf();},
   get xf(){return DJ.xf},setXf:x=>{DJ.xf=clamp(x);djXf();},get curve(){return DJ.curve},setCurve:c=>{DJ.curve=c?1:0;djXf();},get range(){return DJ.range},setRange:r=>{DJ.range=r;},
   get followed(){return DJ.follow},input:djInput,autoInput:djAuto,inputNode:djInputNode,devices:djDevices,get inputOn(){return !!DJ.inp},get inputLabel(){return DJ.label||""},get inputOpening(){return !!DJ.opening},get inputCh(){return DJ.ch},
