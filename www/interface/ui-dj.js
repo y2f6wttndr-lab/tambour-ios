@@ -84,8 +84,16 @@ const DJUI = (() => {
     // forme d'onde du morceau entier (dessinée une fois au chargement) : toucher = aller à cet endroit
     const ov = h('canvas', { class: 'dj-ov', width: 520, height: 26 }), ovx = ov.getContext('2d'); let ovImg = null, ovSig = '';
     ov.addEventListener('pointerdown', (e) => { const d = D(); if (!d.n) return; const r = ov.getBoundingClientRect(); TB.dj.seek(k, clamp((e.clientX - r.left) / r.width) * d.dur); });
+    // BPM : saisie fine, TAP, flèches de calage ; l'avertissement apparaît quand le tempo n'a pas été trouvé
+    const bv = h('span', { class: 'dj-bv' }, '—'), bwarn = h('span', { class: 'dj-bwarn' }, 'BPM NON TROUVÉ · TAP OU SAISIE');
+    const bstep = (db) => () => { const d = D(); if (!d.n) return; TB.dj.setBpm(k, (d.bpm || 120) + db); };
+    const bb = (t, fn) => { const b = h('button', { class: 'dj-bb', type: 'button' }, t); b.addEventListener('click', fn); return b; };
+    const nud = (t, s) => { const b = h('button', { class: 'dj-bb dj-nud', type: 'button' }, t); let iv = 0; const go = () => TB.dj.nudge(k, s);
+      const stop = () => { clearInterval(iv); iv = 0; };
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); go(); stop(); iv = setInterval(go, 70); }); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop); return b; };
+    const bpmRow = h('div', { class: 'dj-bpmrow' }, bb('−.1', bstep(-0.1)), bb('−.01', bstep(-0.01)), bv, bb('+.01', bstep(0.01)), bb('+.1', bstep(0.1)), bb('TAP', () => TB.dj.tap(k)), nud('◀', 1), nud('▶', -1), bwarn);
     const el = h('div', { class: 'dj-deck kb-scr' }, h('div', { class: 'dj-hd' }, h('span', { class: 'dj-l' }, AB[k]), h('div', { class: 'dj-id' }, nm, sub), bpm, load), ov,
-      h('div', { class: 'dj-ctl' }, play, cue, syn, fxk, kp, kv), h('div', { class: 'dj-modes' }, srcBox, modeBox), padBox, layBox, file, h('div', { class: 'rglass' }));
+      h('div', { class: 'dj-ctl' }, play, cue, syn, fxk, kp, kv), bpmRow, h('div', { class: 'dj-modes' }, srcBox, modeBox), padBox, layBox, file, h('div', { class: 'rglass' }));
     let sig = '';
     function drawOv(d) {
       const W = ov.width, H = ov.height, wf = d.wf; ovx.clearRect(0, 0, W, H);
@@ -136,6 +144,7 @@ const DJUI = (() => {
         const st = d.src === 3 ? 'PATTERN ' + (TB.bank.slot >= 0 ? TB.bank.slot + 1 : '–') + (TB.bank.pending >= 0 ? ' → ' + (TB.bank.pending + 1) : '') + ' · ' + Math.round(TB.S.bpm * 10) / 10 + ' BPM · LANCEMENT ' + TB.dj.LAUNCH[TB.dj.launch] : d.src === 2 ? (TB.dj.inputOn ? 'ENTRÉE BRANCHÉE · VOLUME ET CROSSFADER ACTIFS' : 'BRANCHEZ L’ENTRÉE (ENTRÉE AU CENTRE)') : I ? fmtT(I.pos) + ' / ' + fmtT(I.dur) + ' · ' + (d.bpm ? fr(d.bpm, 2) + ' BPM' : 'TEMPO ?') + ' · ' + (d.src ? 'VIT. ' + fr(I.speed * 100, 1) + ' %' : 'PITCH ' + (d.pitch >= 0 ? '+' : '') + fr(d.pitch * 100, 1) + ' %') : 'CHARGER UN MORCEAU';
         if (sub.textContent !== st) sub.textContent = st;
         kp.sync(); kv.sync();
+        { const bd = D(); const bt2 = bd.bpm ? bd.bpm.toFixed(2) : '—'; if (bv.textContent !== bt2) bv.textContent = bt2; const wv2 = bd.n && !bd.bpm ? '' : 'none'; if (bwarn.style.display !== wv2) bwarn.style.display = wv2; }
         // position sur le morceau entier
         if (ovImg) { ovx.putImageData(ovImg, 0, 0); if (I) { const x = I.pos / I.dur * ov.width; ovx.fillStyle = '#fff'; ovx.fillRect(x - 1, 0, 2, ov.height); d.cues.forEach((c, i) => { if (c != null) { ovx.fillStyle = COLS[i]; ovx.fillRect(c / I.dur * ov.width, 0, 2, 7); } }); } }
       }
@@ -147,6 +156,14 @@ const DJUI = (() => {
     const W = 1108, H = 250, LH = 118, cv = h('canvas', { class: 'dj-cv', width: W, height: H }), cx = cv.getContext('2d');
     const img = cx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
     let zoom = 6;   // secondes visibles
+    const geo = [null, null];   // position de chaque platine dans la grande forme d'onde (mise à jour à chaque dessin)
+    let drag = null;
+    const toT = (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height, k = y < LH + 7 ? 0 : 1, g = geo[k]; return g ? { k, x, t: g.t0 + x / g.pps, pos: g.I.pos, pps: g.pps } : null; };
+    // toucher la grande forme d'onde : un appui va à cet endroit, un glissé déplace la platine comme un doigt sur le disque
+    cv.addEventListener('pointerdown', (e) => { const p = toT(e); if (!p) return; e.preventDefault(); drag = { k: p.k, x0: p.x, pos0: p.pos, pps: p.pps, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch (x) { /* rien */ } });
+    cv.addEventListener('pointermove', (e) => { if (!drag) return; const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, dx = x - drag.x0; if (Math.abs(dx) > 3) drag.moved = true; if (drag.moved) TB.dj.seek(drag.k, drag.pos0 - dx / drag.pps); });
+    const endDrag = (e) => { if (!drag) return; if (!drag.moved && e.type === 'pointerup') { const p = toT(e); if (p) TB.dj.seek(p.k, p.t); } drag = null; };
+    cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
     cv.addEventListener('wheel', (e) => { zoom = clamp(zoom * (e.deltaY > 0 ? 1.15 : 1 / 1.15), 2, 24); e.preventDefault(); }, { passive: false });
     function lane(k, y0) {
       const d = TB.dj.deck(k), I = TB.dj.info(k), cy = y0 + LH / 2, bg = 0xFF0E0A07;
@@ -180,6 +197,7 @@ const DJUI = (() => {
         const s = [0, 1].map((k) => { const d = TB.dj.deck(k), I = TB.dj.info(k); return I ? I.pos.toFixed(3) + d.n + d.cues.join() + (d.loop ? d.loop.a + ':' + d.loop.b : '') : '-'; }).join('|') + zoom;
         if (s === this.sig) return; this.sig = s;
         const A = lane(0, 0), B = lane(1, LH + 14);
+        geo[0] = A; geo[1] = B;
         for (let y = LH; y < LH + 14; y++) px.fill(0xFF050403, y * W, y * W + W);
         cx.putImageData(img, 0, 0); marks(A, 0); marks(B, 1);
         cx.fillStyle = '#fff'; cx.fillRect(W / 2 - 1, 0, 2, H); cx.fillStyle = 'rgba(255,60,40,.9)'; cx.fillRect(W / 2 - 1, 0, 2, 6); cx.fillRect(W / 2 - 1, H - 6, 2, 6);
@@ -298,3 +316,4 @@ const DJUI = (() => {
   }
   return { build };
 })();
+
