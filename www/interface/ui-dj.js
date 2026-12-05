@@ -125,7 +125,7 @@ const DJUI = (() => {
             b.lastChild.textContent = t; b.classList.toggle('on', on); b.style.setProperty('--c', col);
           });
           if (d.wf && ovSig !== d.name + d.n) { ovSig = d.name + d.n; drawOv(d); }
-          play.style.opacity = cue.style.opacity = d.src ? 0.45 : 1;
+          play.style.opacity = d.src ? 0.45 : 1; cue.style.opacity = d.src === 2 || d.src === 3 ? 0.45 : 1;
           if (d.src >= 2) { nm.textContent = d.src === 2 ? 'THRU · SON DE L’ENTRÉE (VRAI DISQUE)' : 'TAMBOUR EN DIRECT'; }
         }
         syn.setOn(!!d.sync); play.setOn(!!d.play); fxk.setOn(!!d.fx);
