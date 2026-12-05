@@ -76,6 +76,19 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // sortie de la platine : iOS l'annonce en « USB », ou en « casque » / « sortie ligne » quand la carte son de la platine
+    // se déclare ainsi (puces USB courantes des platines). Un vrai casque a en général son micro (headsetMic) : on le laisse.
+    private func deckOut() -> Bool {
+        let av = AVAudioSession.sharedInstance()
+        let usbIn = av.availableInputs?.first(where: { $0.portType == .usbAudio })
+        let headset = av.availableInputs?.contains { $0.portType == .headsetMic } ?? false
+        return av.currentRoute.outputs.contains { o in
+            if o.portType == .usbAudio { return true }
+            guard let i = usbIn, o.portType == .headphones || o.portType == .lineOut else { return false }
+            return o.portName == i.portName || !headset
+        }
+    }
+
     private func usbPresent() -> Bool {
         let av = AVAudioSession.sharedInstance()
         return av.currentRoute.outputs.contains { $0.portType == .usbAudio } || av.currentRoute.inputs.contains { $0.portType == .usbAudio }
@@ -91,7 +104,7 @@ public class TambourNatifPlugin: CAPPlugin, CAPBridgedPlugin {
         let av = AVAudioSession.sharedInstance()
         guard av.category == .playAndRecord else { return }
         let usbIn = av.availableInputs?.first(where: { $0.portType == .usbAudio })
-        let usbOut = av.currentRoute.outputs.contains { $0.portType == .usbAudio }
+        let usbOut = deckOut()
         if tcWanted {
             if let p = usbIn, av.preferredInput?.uid != p.uid { try? av.setPreferredInput(p) }
             if spkFail { try? av.overrideOutputAudioPort(.none); return }

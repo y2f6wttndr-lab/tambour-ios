@@ -232,7 +232,7 @@ const DJUI = (() => {
       // app iPad : la route choisie par iOS (d'où vient l'entrée, où part la sortie), relue en direct
       const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
       let rT = 0;
-      const route = async () => { if (!NP || !NP.audioRoute) return; try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name).join(', ') : '—').toUpperCase();
+      const route = async () => { if (!NP || !NP.audioRoute) return; try { const r = await NP.audioRoute(), nm2 = (l) => (l && l.length ? l.map((x) => x.name + ' (' + String(x.type || '').replace(/^AVAudioSessionPort/, '') + ')').join(', ') : '—').toUpperCase();
         routeEl.textContent = 'iOS · ENTRÉE ' + nm2(r.inputs) + ' · SORTIE ' + nm2(r.outputs) + (r.speakerRefused ? ' · iOS REFUSE LE HAUT-PARLEUR AVEC CETTE PLATINE : ÉCOUTE PAR UNE CARTE SON' : ''); } catch (e) { /* module natif absent */ } };
       const draw = async () => {
         body.textContent = '';
